@@ -4,6 +4,7 @@ import {
   POSITIONS, FORMATION, escapeHtml, cleanPlayer, cleanResult, nextAvailability,
   availabilitySummary, suggestLineup, nextFixture,
   splitTeams, teamRecord, playerStats,
+  normalisePlayer, normaliseFixture,
 } from '../site/logic.js';
 
 // ---------- Task 1: validation helpers ----------
@@ -223,4 +224,20 @@ test('stats ignore players no longer in the squad', () => {
     { id: 'b', name: 'b', apps: 2, goals: 1, assists: 1 },
     { id: 'z', name: 'z', apps: 0, goals: 0, assists: 0 },
   ]);
+});
+
+// ---------- Final review: records read from storage ----------
+
+test('normalisePlayer repairs a malformed stored player', () => {
+  assert.deepEqual(normalisePlayer({ id: 'p1', name: 5, pos: '<x>', rating: 'lots', sample: true, added: 'a' }),
+    { id: 'p1', name: '5', pos: 'MID', rating: 3, sample: true, added: 'a' });
+  assert.equal(normalisePlayer({ id: 'p2', rating: 1e9 }).rating, 5);
+  assert.equal(normalisePlayer({ id: 'p3' }).name, 'Unnamed player');
+});
+
+test('normaliseFixture repairs a malformed stored fixture', () => {
+  assert.deepEqual(normaliseFixture({ id: 'f1', date: 20261220, availability: { a: 'in', b: 'yes', c: 'out' }, result: { gf: 'x', ga: 1 } }),
+    { id: 'f1', date: '', time: '', opponent: 'Unknown opponent', venue: '', availability: { a: 'in', c: 'out' }, result: null });
+  assert.deepEqual(normaliseFixture({ id: 'f2', date: '2026-12-20', time: '10:00', opponent: 'X', result: { gf: 2, ga: '1', scorers: { a: '2' } } }).result,
+    { gf: 2, ga: 1, scorers: { a: 2 }, assists: {} });
 });

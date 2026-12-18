@@ -143,3 +143,43 @@ export function playerStats(players, fixtures) {
   }
   return [...rows.values()].sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.name.localeCompare(b.name));
 }
+
+// ---------- Records read from storage ----------
+// Shared data can be edited by others or by older versions: repair it so
+// rendering never meets a bad position, rating, date or score.
+
+const str = (v, max = 60) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^\d{2}:\d{2}$/;
+
+export function normalisePlayer(raw) {
+  const n = Number.parseFloat(raw?.rating);
+  const out = {
+    id: String(raw?.id ?? ''),
+    name: str(raw?.name, 40) || 'Unnamed player',
+    pos: POSITIONS.includes(raw?.pos) ? raw.pos : 'MID',
+    rating: Number.isFinite(n) ? Math.min(5, Math.max(1, Math.round(n))) : 3,
+  };
+  if (raw?.sample) out.sample = true;
+  if (raw?.added) out.added = str(raw.added);
+  return out;
+}
+
+export function normaliseFixture(raw) {
+  const date = str(raw?.date);
+  const time = str(raw?.time);
+  const availability = {};
+  for (const [id, v] of Object.entries(raw?.availability ?? {})) if (v in CYCLE) availability[id] = v;
+  const r = raw?.result ? cleanResult(raw.result) : null;
+  const out = {
+    id: String(raw?.id ?? ''),
+    date: DATE.test(date) ? date : '',
+    time: TIME.test(time) ? time : '',
+    opponent: str(raw?.opponent, 50) || 'Unknown opponent',
+    venue: str(raw?.venue, 50),
+    availability,
+    result: r?.ok ? r.result : null,
+  };
+  if (raw?.sample) out.sample = true;
+  return out;
+}

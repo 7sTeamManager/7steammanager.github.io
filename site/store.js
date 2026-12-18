@@ -2,6 +2,8 @@
 // when the page runs on claude.ai, and this browser's localStorage otherwise.
 // The app only sees `state` and the save functions below.
 
+import { normalisePlayer, normaliseFixture } from './logic.js';
+
 const KEY = 'sevens-team-v1';
 const NOTES = {
   local: 'Saving in this browser only. Open the page on claude.ai, signed in, to keep the squad for everyone.',
@@ -63,8 +65,8 @@ export function createStore(onChange, opts = {}) {
       mode: 'local',
       note,
       team: saved.team ?? { name: '' },
-      players: (saved.players ?? []).sort(byName),
-      fixtures: saved.fixtures ?? [],
+      players: (Array.isArray(saved.players) ? saved.players : []).map(normalisePlayer).sort(byName),
+      fixtures: (Array.isArray(saved.fixtures) ? saved.fixtures : []).map(normaliseFixture),
     });
     emit();
   }
@@ -84,17 +86,17 @@ export function createStore(onChange, opts = {}) {
     if (wasLocal) state.note = NOTES.back;
     db.collection('players').onSnapshot((snap) => {
       settle(snap);
-      state.players = snap.docs.map((s) => ({ id: s.id, ...s.data() })).sort(byName);
+      state.players = snap.docs.map((s) => normalisePlayer({ ...s.data(), id: s.id })).sort(byName);
       emit();
     }, lost);
     db.collection('fixtures').onSnapshot((snap) => {
       settle(snap);
-      state.fixtures = snap.docs.map((s) => ({ id: s.id, ...s.data() }));
+      state.fixtures = snap.docs.map((s) => normaliseFixture({ ...s.data(), id: s.id }));
       emit();
     }, lost);
     db.doc('settings/team').onSnapshot((snap) => {
       settle(snap);
-      state.team = snap.exists ? { name: '', ...snap.data() } : { name: '' };
+      state.team = { name: snap.exists && typeof snap.data().name === 'string' ? snap.data().name.slice(0, 40) : '' };
       emit();
     }, lost);
   }

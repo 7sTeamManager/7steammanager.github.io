@@ -100,3 +100,14 @@ test('team name is saved to settings/team', async () => {
   assert.deepEqual(fake.docs.get('settings/team'), { name: 'Rootz Rovers' });
   assert.equal(s.state.team.name, 'Rootz Rovers');
 });
+
+test('malformed records from the database are repaired before the page sees them', async () => {
+  const fake = createFakeDb();
+  fake.docs.set('players/p1', { name: 5, pos: '<x>', rating: 'lots' });
+  fake.docs.set('fixtures/f1', { opponent: 'X', result: { gf: 'x', ga: 1 } });
+  const s = createStore(() => {}, { ...cloud(fake), storage: memoryStorage() });
+  await s.started; await tick();
+  assert.deepEqual(s.state.players, [{ id: 'p1', name: '5', pos: 'MID', rating: 3 }]);
+  assert.equal(s.state.fixtures[0].date, '');
+  assert.equal(s.state.fixtures[0].result, null);
+});
