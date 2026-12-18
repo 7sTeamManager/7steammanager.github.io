@@ -4,7 +4,7 @@
 export function createFakeDb() {
   const docs = new Map();
   const listeners = new Set();
-  const ctl = { failNext: null, writes: [] };
+  const ctl = { failNext: null, failListen: null, writes: [] };
   const meta = { fromCache: false, hasPendingWrites: false };
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const depth = (p) => p.split('/').length;
@@ -32,7 +32,8 @@ export function createFakeDb() {
     ctl.writes.push([op, path]);
     if (ctl.failNext) { const e = ctl.failNext; ctl.failNext = null; throw e; }
   };
-  const listen = (kind, path, cb) => {
+  const listen = (kind, path, cb, error) => {
+    if (ctl.failListen) { const e = ctl.failListen; queueMicrotask(() => error?.(e)); return () => {}; }
     const l = { kind, path, cb };
     listeners.add(l);
     queueMicrotask(() => cb(kind === 'doc' ? snapDoc(path) : snapCol(path)));
@@ -49,12 +50,17 @@ export function createFakeDb() {
       docs.set(path, merge(docs.get(path), clone(data)));
       notify();
     },
+    async merge(data) {
+      guard('merge', path);
+      docs.set(path, docs.has(path) ? merge(docs.get(path), clone(data)) : clone(data));
+      notify();
+    },
     async delete() { guard('delete', path); docs.delete(path); notify(); },
-    onSnapshot(cb) { return listen('doc', path, cb); },
+    onSnapshot(cb, error) { return listen('doc', path, cb, error); },
   });
   const db = {
     doc: docRef,
-    collection: (path) => ({ path, doc: (id) => docRef(`${path}/${id}`), onSnapshot: (cb) => listen('col', path, cb) }),
+    collection: (path) => ({ path, doc: (id) => docRef(`${path}/${id}`), onSnapshot: (cb, error) => listen('col', path, cb, error) }),
   };
   return { db, docs, ctl };
 }

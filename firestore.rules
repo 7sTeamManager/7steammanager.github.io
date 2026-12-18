@@ -1,0 +1,73 @@
+rules_version = '2';
+
+// Team pages.
+// - Anyone with a team's link can read its name, squad and fixtures.
+// - Only that team's managers can change it.
+// - The manager list and ability ratings are private to managers.
+// - Each person's "My teams" list is private to them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+    function accessPath(teamId) {
+      return /databases/$(database)/documents/teams/$(teamId)/private/access;
+    }
+    function isManager(teamId) {
+      return signedIn() && exists(accessPath(teamId)) && myEmail() in get(accessPath(teamId)).data.managers;
+    }
+    function validTeam(d) {
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 40
+        && d.format in [5, 7, 11]
+        && d.formation is string && d.formation.size() <= 12
+        && d.bench is int && d.bench >= 0 && d.bench <= 12;
+    }
+
+    match /teams/{teamId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && validTeam(request.resource.data);
+      allow update: if isManager(teamId)
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && validTeam(request.resource.data);
+      allow delete: if false;
+
+      match /players/{playerId} {
+        allow read: if true;
+        allow write: if isManager(teamId);
+      }
+
+      match /fixtures/{fixtureId} {
+        allow read: if true;
+        allow write: if isManager(teamId);
+      }
+
+      match /private/ratings {
+        allow read, write: if isManager(teamId);
+      }
+
+      match /private/access {
+        allow read: if isManager(teamId);
+        allow create: if signedIn()
+          && get(/databases/$(database)/documents/teams/$(teamId)).data.ownerUid == request.auth.uid
+          && request.resource.data.ownerEmail == myEmail()
+          && request.resource.data.managers == [myEmail()];
+        allow update: if isManager(teamId)
+          && request.resource.data.ownerEmail == resource.data.ownerEmail
+          && resource.data.ownerEmail in request.resource.data.managers
+          && request.resource.data.managers.size() <= 10;
+        allow delete: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}

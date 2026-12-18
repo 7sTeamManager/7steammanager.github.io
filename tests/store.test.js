@@ -97,7 +97,7 @@ test('team name is saved to settings/team', async () => {
   await s.started;
   await s.saveTeamName('  Rootz Rovers ');
   await tick();
-  assert.deepEqual(fake.docs.get('settings/team'), { name: 'Rootz Rovers' });
+  assert.equal(fake.docs.get('settings/team').name, 'Rootz Rovers');
   assert.equal(s.state.team.name, 'Rootz Rovers');
 });
 
@@ -110,4 +110,132 @@ test('malformed records from the database are repaired before the page sees them
   assert.deepEqual(s.state.players, [{ id: 'p1', name: '5', pos: 'MID', rating: 3 }]);
   assert.equal(s.state.fixtures[0].date, '');
   assert.equal(s.state.fixtures[0].result, null);
+});
+
+test('setEditable switches editing on and off', async () => {
+  const fake = createFakeDb();
+  const s = createStore(() => {}, { ...cloud(fake), storage: memoryStorage() });
+  await s.started; await tick();
+  s.setEditable(false, 'View only.');
+  assert.equal(s.state.readOnly, true);
+  assert.equal(s.state.note, 'View only.');
+  assert.equal(await s.savePlayer(null, { name: 'A', pos: 'MID', rating: 3 }), null);
+  s.setEditable(true, '');
+  assert.equal(s.state.readOnly, false);
+  assert.ok(await s.savePlayer(null, { name: 'A', pos: 'MID', rating: 3 }));
+});
+
+test('a database that refuses reads still shows the page, with a note', async () => {
+  const fake = createFakeDb();
+  fake.ctl.failListen = { code: 'invalid_argument', message: 'rules deny reads' };
+  let renders = 0;
+  const s = createStore(() => renders++, { ...cloud(fake), storage: memoryStorage() });
+  await s.started; await tick();
+  assert.notEqual(s.state.mode, 'loading');
+  assert.match(s.state.note, /connection/i);
+  assert.deepEqual(s.state.players, []);
+});
+
+// ---------- Team pages ----------
+const T = 'teams/t1';
+const teamOpts = (fake) => ({
+  ...cloud(fake), storage: memoryStorage(),
+  paths: { players: `${T}/players`, fixtures: `${T}/fixtures`, team: T },
+  privatePaths: { access: `${T}/private/access`, ratings: `${T}/private/ratings` },
+});
+function seedTeam(fake) {
+  fake.docs.set(T, { name: 'Rootz FC', format: 11, ownerUid: 'u1' });
+  fake.docs.set(`${T}/players/p1`, { name: 'Kai', pos: 'FWD' });
+  fake.docs.set(`${T}/private/access`, { ownerEmail: 'owner@x.com', managers: ['owner@x.com', 'co@x.com'] });
+  fake.docs.set(`${T}/private/ratings`, { ratings: { p1: 5 } });
+}
+
+test('team mode reads the team from its own paths', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  fake.docs.set('players/other', { name: 'Not mine', pos: 'MID' });
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  assert.deepEqual(s.state.players.map((p) => p.name), ['Kai']);
+  assert.deepEqual(s.state.team, { name: 'Rootz FC', format: 11, formation: '4-4-2', bench: 7, ownerUid: 'u1' });
+  assert.equal(s.state.teamMissing, false);
+});
+
+test('a link to a team that does not exist is flagged', async () => {
+  const fake = createFakeDb();
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  assert.equal(s.state.teamMissing, true);
+});
+
+test('team mode is view-only until a manager signs in', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  assert.equal(s.state.readOnly, true);
+  assert.match(s.state.note, /View only/);
+  s.setUser({ uid: 'u2', email: 'CO@x.com' }); await tick();
+  assert.equal(s.state.readOnly, false);
+  s.setUser({ uid: 'u3', email: 'someone@x.com' }); await tick();
+  assert.equal(s.state.readOnly, true);
+  s.setUser(null); await tick();
+  assert.equal(s.state.readOnly, true);
+});
+
+test('ratings come from the private doc and are saved there, not on the player', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  assert.equal(s.state.players[0].rating, 3, 'visitors get the default rating');
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  assert.equal(s.state.players[0].rating, 5);
+  const id = await s.savePlayer(null, { name: 'Mo', pos: 'MID', rating: 4 }); await tick();
+  assert.equal(fake.docs.get(`${T}/players/${id}`).rating, undefined);
+  assert.equal(fake.docs.get(`${T}/private/ratings`).ratings[id], 4);
+  assert.equal(s.state.players.find((p) => p.id === id).rating, 4);
+});
+
+test('saveTeam keeps the owner when renaming or changing format', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  await s.saveTeam({ name: 'Rootz United', format: 7, formation: '3-2-1', bench: 4 }); await tick();
+  assert.deepEqual(fake.docs.get(T), { name: 'Rootz United', format: 7, formation: '3-2-1', bench: 4, ownerUid: 'u1' });
+  assert.equal(s.state.team.format, 7);
+  await s.saveTeam({ format: 11 }); await tick();
+  assert.equal(fake.docs.get(T).formation, '4-4-2', 'switching format resets a formation that no longer fits');
+});
+
+test('an availability tap can save the lineup with it', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  fake.docs.set(`${T}/fixtures/f1`, { date: '2026-12-20', time: '10:00', opponent: 'X', availability: { p9: 'maybe' } });
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  const lineup = { slots: [{ pos: 'FWD', id: 'p1', offPos: false }], subs: [] };
+  await s.setAvailability('f1', 'p1', 'in', { lineup }); await tick();
+  const f = fake.docs.get(`${T}/fixtures/f1`);
+  assert.deepEqual(f.availability, { p9: 'maybe', p1: 'in' });
+  assert.deepEqual(f.lineup, lineup);
+});
+
+test('managers are saved to the private access doc', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  assert.deepEqual(s.state.access.managers, ['owner@x.com', 'co@x.com']);
+  await s.saveAccess({ ownerEmail: 'owner@x.com', managers: ['owner@x.com'] }); await tick();
+  assert.deepEqual(fake.docs.get(`${T}/private/access`).managers, ['owner@x.com']);
+});
+
+test('an availability tap shows at once, before the database answers', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  fake.docs.set(`${T}/fixtures/f1`, { date: '2026-12-20', time: '10:00', opponent: 'X', availability: {} });
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  const pending = s.setAvailability('f1', 'p1', 'in');
+  assert.equal(s.state.fixtures[0].availability.p1, 'in');
+  await pending;
 });

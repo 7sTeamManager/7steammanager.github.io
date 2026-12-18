@@ -1,8 +1,8 @@
-// Where the team's data lives. Uses the artifact database (claude.use("db"))
-// when the page runs on claude.ai, and this browser's localStorage otherwise.
-// The app only sees `state` and the save functions below.
-
-import { normalisePlayer, normaliseFixture } from './logic.js';
+// Where the team's data lives. Uses a shared database (the claude.ai artifact
+// database, or Firebase on the GitHub Pages site) when there is one, and this
+// browser's localStorage otherwise. The app only sees `state` and the save
+// functions below.
+import { normalisePlayer, normaliseFixture, normaliseTeam, normaliseAccess } from './logic.js';
 
 const KEY = 'sevens-team-v1';
 const NOTES = {
@@ -12,6 +12,7 @@ const NOTES = {
   back: 'Connected. Showing your saved squad.',
   lost: 'Lost the connection to your saved squad. Changes may not save.',
   readOnly: 'You can view this squad but not change it.',
+  viewOnly: 'View only. Only this team’s managers can make changes.',
   full: 'Storage is full. Delete some old matches to save more.',
   failed: 'Couldn’t save that change. Check your connection and try again.',
 };
@@ -20,7 +21,7 @@ function browserStorage() {
   try { return globalThis.localStorage ?? null; } catch { return null; }
 }
 
-function newId() {
+export function newId() {
   try { return crypto.randomUUID().replace(/-/g, '').slice(0, 16); }
   catch { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
 }
@@ -37,6 +38,14 @@ async function waitFor(get, ms) {
 
 const byName = (a, b) => String(a.name).localeCompare(String(b.name));
 const withoutSample = ({ sample, ...rest }) => rest;
+const cleanRatings = (map) => {
+  const out = {};
+  for (const [id, v] of Object.entries(map ?? {})) {
+    const n = Math.round(Number(v));
+    if (n >= 1 && n <= 5) out[id] = n;
+  }
+  return out;
+};
 
 export function createStore(onChange, opts = {}) {
   const {
@@ -44,13 +53,41 @@ export function createStore(onChange, opts = {}) {
     storage = browserStorage(),
     waitMs = 1500,
     timeoutMs = 10000,
+    paths = { players: 'players', fixtures: 'fixtures', team: 'settings/team' },
+    privatePaths = null, // { access, ratings }: team pages, where managers and ratings are private
   } = opts;
 
-  const state = { mode: 'loading', readOnly: false, team: { name: '' }, players: [], fixtures: [], note: '' };
+  const state = {
+    mode: 'loading', readOnly: Boolean(privatePaths), note: '',
+    team: normaliseTeam(null), teamMissing: false,
+    players: [], fixtures: [],
+    user: null, access: null, ratings: {},
+  };
   let db = null;
   let timer = null;
+  let rawPlayers = [];
+  let teamRaw = {};
+  let privateUnsubs = [];
   const queues = new Map();
   const emit = () => onChange(state);
+  const teamMode = () => Boolean(privatePaths && db);
+
+  function refreshPlayers() {
+    state.players = (teamMode()
+      ? rawPlayers.map((p) => ({ ...p, rating: state.ratings[p.id] ?? 3 }))
+      : rawPlayers.slice()).sort(byName);
+  }
+
+  function isManager() {
+    return Boolean(state.user?.email && state.access?.managers.includes(state.user.email));
+  }
+
+  function applyAccess() {
+    if (!privatePaths) return;
+    state.readOnly = !isManager();
+    if (state.readOnly && (!state.note || state.note === NOTES.readOnly)) state.note = NOTES.viewOnly;
+    if (!state.readOnly && state.note === NOTES.viewOnly) state.note = '';
+  }
 
   // ---- local mode ----
   function readLocal() {
@@ -61,17 +98,37 @@ export function createStore(onChange, opts = {}) {
   }
   function goLocal(note) {
     const saved = readLocal();
+    rawPlayers = (Array.isArray(saved.players) ? saved.players : []).map(normalisePlayer);
     Object.assign(state, {
       mode: 'local',
       note,
-      team: saved.team ?? { name: '' },
-      players: (Array.isArray(saved.players) ? saved.players : []).map(normalisePlayer).sort(byName),
+      readOnly: false,
+      team: normaliseTeam(saved.team),
       fixtures: (Array.isArray(saved.fixtures) ? saved.fixtures : []).map(normaliseFixture),
     });
+    refreshPlayers();
     emit();
   }
 
-  // ---- cloud mode ----
+  // ---- shared database ----
+  function subscribePrivate() {
+    for (const u of privateUnsubs) u();
+    privateUnsubs = [];
+    state.access = null;
+    state.ratings = {};
+    if (!(db && privatePaths && state.user)) return;
+    privateUnsubs.push(db.doc(privatePaths.access).onSnapshot((snap) => {
+      state.access = snap.exists ? normaliseAccess(snap.data()) : null;
+      applyAccess();
+      emit();
+    }, () => { state.access = null; applyAccess(); emit(); }));
+    privateUnsubs.push(db.doc(privatePaths.ratings).onSnapshot((snap) => {
+      state.ratings = cleanRatings(snap.exists ? snap.data().ratings : {});
+      refreshPlayers();
+      emit();
+    }, () => {}));
+  }
+
   function connect(d) {
     const wasLocal = state.mode === 'local';
     db = d;
@@ -82,23 +139,32 @@ export function createStore(onChange, opts = {}) {
       }
       state.mode = 'cloud';
     };
-    const lost = () => { state.note = NOTES.lost; emit(); };
+    const lost = () => {
+      if (state.mode === 'loading') state.mode = 'cloud';
+      state.note = NOTES.lost;
+      emit();
+    };
     if (wasLocal) state.note = NOTES.back;
-    db.collection('players').onSnapshot((snap) => {
+    applyAccess();
+    db.collection(paths.players).onSnapshot((snap) => {
       settle(snap);
-      state.players = snap.docs.map((s) => normalisePlayer({ ...s.data(), id: s.id })).sort(byName);
+      rawPlayers = snap.docs.map((s) => normalisePlayer({ ...s.data(), id: s.id }));
+      refreshPlayers();
       emit();
     }, lost);
-    db.collection('fixtures').onSnapshot((snap) => {
+    db.collection(paths.fixtures).onSnapshot((snap) => {
       settle(snap);
       state.fixtures = snap.docs.map((s) => normaliseFixture({ ...s.data(), id: s.id }));
       emit();
     }, lost);
-    db.doc('settings/team').onSnapshot((snap) => {
+    db.doc(paths.team).onSnapshot((snap) => {
       settle(snap);
-      state.team = { name: snap.exists && typeof snap.data().name === 'string' ? snap.data().name.slice(0, 40) : '' };
+      teamRaw = snap.exists ? { ...snap.data() } : {};
+      state.team = normaliseTeam(teamRaw);
+      state.teamMissing = !snap.exists;
       emit();
     }, lost);
+    subscribePrivate();
   }
 
   // One write at a time per document.
@@ -130,52 +196,92 @@ export function createStore(onChange, opts = {}) {
 
   async function savePlayer(id, data) {
     const pid = id ?? newId();
-    const old = state.players.find((p) => p.id === pid);
+    const path = `${paths.players}/${pid}`;
+    const old = rawPlayers.find((p) => p.id === pid);
     const body = { ...withoutSample(old ?? {}), ...data, added: old?.added ?? new Date().toISOString() };
     delete body.id;
-    const ok = await write(`players/${pid}`, () => db.doc(`players/${pid}`).set(body),
-      () => { upsert(state.players, pid, body); state.players.sort(byName); });
+    if (teamMode()) {
+      const { rating, ...pub } = body;
+      if (!await write(path, () => db.doc(path).set(pub), () => {})) return null;
+      if (rating !== undefined) {
+        await write(privatePaths.ratings, () => db.doc(privatePaths.ratings).merge({ ratings: { [pid]: rating } }), () => {});
+      }
+      return pid;
+    }
+    const ok = await write(path, () => db.doc(path).set(body), () => { upsert(rawPlayers, pid, body); refreshPlayers(); });
     return ok ? pid : null;
   }
 
   function deletePlayer(id) {
-    return write(`players/${id}`, () => db.doc(`players/${id}`).delete(),
-      () => { state.players = state.players.filter((p) => p.id !== id); });
+    const path = `${paths.players}/${id}`;
+    return write(path, () => db.doc(path).delete(), () => { rawPlayers = rawPlayers.filter((p) => p.id !== id); refreshPlayers(); });
   }
 
   async function saveFixture(id, data) {
     const fid = id ?? newId();
+    const path = `${paths.fixtures}/${fid}`;
     const body = withoutSample({ ...data });
     delete body.id;
-    const ok = await write(`fixtures/${fid}`, () => db.doc(`fixtures/${fid}`).set(body),
-      () => upsert(state.fixtures, fid, body));
+    const ok = await write(path, () => db.doc(path).set(body), () => upsert(state.fixtures, fid, body));
     return ok ? fid : null;
   }
 
-  function setAvailability(fixtureId, playerId, value) {
-    return write(`fixtures/${fixtureId}`,
-      () => db.doc(`fixtures/${fixtureId}`).update({ availability: { [playerId]: value } }),
-      () => {
-        const f = state.fixtures.find((x) => x.id === fixtureId);
-        if (f) f.availability = { ...(f.availability ?? {}), [playerId]: value };
-      });
+  // Shows the tap straight away (so quick taps build on each other), then saves it.
+  function setAvailability(fixtureId, playerId, value, extra = {}) {
+    const path = `${paths.fixtures}/${fixtureId}`;
+    if (!state.readOnly) {
+      const f = state.fixtures.find((x) => x.id === fixtureId);
+      if (f) Object.assign(f, extra, { availability: { ...(f.availability ?? {}), [playerId]: value } });
+      emit();
+    }
+    return write(path, () => db.doc(path).update({ availability: { [playerId]: value }, ...extra }), () => {});
   }
 
   function deleteFixture(id) {
-    return write(`fixtures/${id}`, () => db.doc(`fixtures/${id}`).delete(),
-      () => { state.fixtures = state.fixtures.filter((f) => f.id !== id); });
+    const path = `${paths.fixtures}/${id}`;
+    return write(path, () => db.doc(path).delete(), () => { state.fixtures = state.fixtures.filter((f) => f.id !== id); });
   }
 
-  function saveTeamName(name) {
-    const body = { name: String(name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) };
-    return write('settings/team', () => db.doc('settings/team').set(body), () => { state.team = body; });
+  // Rename or change format, keeping everything else on the team document (its owner).
+  function saveTeam(fields) {
+    const merged = { ...teamRaw, ...state.team, ...fields };
+    if ('format' in fields && !('formation' in fields) && Number(fields.format) !== state.team.format) delete merged.formation;
+    if ('format' in fields && !('bench' in fields) && Number(fields.format) !== state.team.format) delete merged.bench;
+    const { ownerUid, ...clean } = normaliseTeam(merged);
+    const body = { ...teamRaw, ...clean };
+    return write(paths.team, () => db.doc(paths.team).set(body), () => { state.team = normaliseTeam(body); });
+  }
+  const saveTeamName = (name) => saveTeam({ name });
+
+  function saveAccess(access) {
+    if (!privatePaths) return Promise.resolve(false);
+    return write(privatePaths.access, () => db.doc(privatePaths.access).set(access), () => {});
+  }
+
+  // Turn editing on or off from outside, with a note to show.
+  function setEditable(on, note = '') {
+    state.readOnly = !on;
+    state.note = note;
+    emit();
+  }
+
+  // Who is signed in (team pages): decides whether this viewer is a manager.
+  function setUser(user) {
+    state.user = user ? { uid: String(user.uid), email: String(user.email ?? '').trim().toLowerCase(), name: String(user.displayName ?? '') } : null;
+    subscribePrivate();
+    applyAccess();
+    refreshPlayers();
+    emit();
   }
 
   async function start() {
     const claude = await waitFor(getClaude, waitMs);
     if (typeof claude?.use !== 'function') return goLocal(NOTES.local);
     timer = setTimeout(() => {
-      if (db) { state.note = NOTES.stale; emit(); } else goLocal(NOTES.slow);
+      if (!db) return goLocal(NOTES.slow);
+      if (state.mode === 'loading') state.mode = 'cloud';
+      state.note = NOTES.stale;
+      emit();
     }, timeoutMs);
     let d = null;
     try { d = await claude.use('db'); } catch { d = null; }
@@ -188,5 +294,8 @@ export function createStore(onChange, opts = {}) {
   }
 
   const started = start();
-  return { state, started, savePlayer, deletePlayer, saveFixture, setAvailability, deleteFixture, saveTeamName };
+  return {
+    state, started, savePlayer, deletePlayer, saveFixture, setAvailability, deleteFixture,
+    saveTeam, saveTeamName, saveAccess, setEditable, setUser, isManager,
+  };
 }
