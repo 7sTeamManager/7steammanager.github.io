@@ -13,7 +13,18 @@ export async function connectFirebase() {
   return {
     db: createFirebaseDb(fsSdk, fsSdk.getFirestore(app)),
     onUser: (cb) => authSdk.onAuthStateChanged(auth, cb),
-    signIn: () => authSdk.signInWithPopup(auth, new authSdk.GoogleAuthProvider()),
+    // Pop-up first; if the browser won't open one, sign in on a full page instead.
+    signIn: async () => {
+      const provider = new authSdk.GoogleAuthProvider();
+      try {
+        return await authSdk.signInWithPopup(auth, provider);
+      } catch (err) {
+        if (/popup-blocked|operation-not-supported-in-this-environment/.test(err?.code ?? '') && authSdk.signInWithRedirect) {
+          return authSdk.signInWithRedirect(auth, provider);
+        }
+        throw err;
+      }
+    },
     signOut: () => authSdk.signOut(auth),
   };
 }

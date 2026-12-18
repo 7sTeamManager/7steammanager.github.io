@@ -1,6 +1,7 @@
 // The home page on the team-pages site: sign in, My teams, create a team.
 import { escapeHtml as esc, teamInitials } from './logic.js';
 import { createTeam, watchMyTeams } from './teams.js';
+import { authErrorMessage } from './firebase-db.js';
 
 export function startHome(fb, { linkTo }) {
   const $ = (id) => document.getElementById(id);
@@ -22,9 +23,8 @@ export function startHome(fb, { linkTo }) {
     try {
       if (user) await fb.signOut(); else await fb.signIn();
     } catch (err) {
-      if (!/popup-closed|cancelled-popup/.test(err?.code ?? '')) {
-        $('home-error').textContent = 'Sign-in didn’t work. If a pop-up was blocked, allow pop-ups for this site and try again.';
-      }
+      const msg = authErrorMessage(err);
+      if (msg) $('home-error').textContent = msg;
     }
   };
   $('coach-btn').addEventListener('click', signInOut);

@@ -75,3 +75,15 @@ test('unknown Firebase errors count as temporary', () => {
   assert.equal(toDbError({ code: 'resource-exhausted' }).code, 'quota_exceeded');
   assert.equal(toDbError(undefined).code, 'unavailable');
 });
+
+import { authErrorMessage } from '../site/firebase-db.js';
+
+test('sign-in errors explain the real cause', () => {
+  assert.match(authErrorMessage({ code: 'auth/unauthorized-domain' }), /Authorised domains/);
+  assert.match(authErrorMessage({ code: 'auth/operation-not-allowed' }), /Sign-in method/);
+  assert.match(authErrorMessage({ code: 'auth/popup-blocked' }), /pop-up/);
+  assert.match(authErrorMessage({ code: 'auth/network-request-failed' }), /connection/);
+  assert.match(authErrorMessage({ code: 'auth/weird-thing' }), /auth\/weird-thing/);
+  assert.equal(authErrorMessage({ code: 'auth/popup-closed-by-user' }), '');
+  assert.equal(authErrorMessage({ code: 'auth/cancelled-popup-request' }), '');
+});

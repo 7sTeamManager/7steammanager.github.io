@@ -9,6 +9,7 @@ import { rememberTeam } from './teams.js';
 import { startHome } from './home.js';
 import { FIREBASE_HOSTS } from './firebase-config.js';
 import { connectFirebase } from './firebase-connect.js';
+import { authErrorMessage } from './firebase-db.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -405,10 +406,8 @@ import { connectFirebase } from './firebase-connect.js';
       try {
         if (ui.user) await fb.signOut(); else await fb.signIn();
       } catch (err) {
-        if (!/popup-closed|cancelled-popup/.test(err?.code ?? '')) {
-          $('note').hidden = false;
-          $('note').textContent = 'Sign-in didn’t work. If a pop-up was blocked, allow pop-ups for this site and try again.';
-        }
+        const msg = authErrorMessage(err);
+        if (msg) { $('note').hidden = false; $('note').textContent = msg; }
       }
       return;
     }
