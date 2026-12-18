@@ -39,6 +39,34 @@ import { authErrorMessage } from './firebase-db.js';
   // Where the data lives: Firebase team pages on the GitHub Pages site, the
   // artifact database on claude.ai, this browser anywhere else.
   const params = new URLSearchParams(location.search);
+
+  // Installable app: offline start on the live site, and the app icon opens the last team viewed.
+  if ('serviceWorker' in navigator && FIREBASE_HOSTS.includes(location.hostname)) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  let installPrompt = null;
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; $('install-btn').hidden = false; });
+  $('install-btn').addEventListener('click', async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    installPrompt = null;
+    $('install-btn').hidden = true;
+  });
+  {
+    const team = (params.get('team') ?? '').replace(/[^A-Za-z0-9_-]/g, '');
+    try { if (team) localStorage.setItem('lastTeam', team); } catch { /* storage blocked */ }
+    if (params.get('app') === '1' && !team) {
+      let last = null;
+      try { last = localStorage.getItem('lastTeam'); } catch { /* storage blocked */ }
+      if (last) {
+        const u = new URL(location.href);
+        u.searchParams.delete('app');
+        u.searchParams.set('team', last);
+        location.replace(u.href);
+      }
+    }
+  }
   const useFirebase = FIREBASE_HOSTS.includes(location.hostname) || params.get('backend') === 'firebase';
   const teamId = (params.get('team') ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
   let fb = null;
@@ -58,6 +86,7 @@ import { authErrorMessage } from './firebase-db.js';
   const linkTo = (id) => {
     const u = new URL(location.href);
     u.hash = '';
+    u.searchParams.delete('app');
     if (id) u.searchParams.set('team', id); else u.searchParams.delete('team');
     return u.href;
   };

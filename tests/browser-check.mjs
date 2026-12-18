@@ -14,11 +14,15 @@ const shots = path.join(root, 'test-results', 'screenshots');
 mkdirSync(shots, { recursive: true });
 
 // Tiny static server for site/ (ES modules don't load from file://).
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const file = path.join(root, 'site', path.normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^([/\\.])+/, ''));
   let body;
-  try { body = readFileSync(file); } catch { res.writeHead(404).end(); return; }
+  try { body = readFileSync(file); } catch {
+    try { body = readFileSync(path.join(file, 'index.html')); } catch { res.writeHead(404).end(); return; }
+    res.writeHead(200, { 'content-type': 'text/html' }).end(body);
+    return;
+  }
   res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(body);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -340,6 +344,9 @@ async function addPlayer(page, [name, pos, rating]) {
   await v.page.click('a[href="#squad"]');
   check(!(await v.page.isVisible('#player-form')) && !(await v.page.isVisible('#managers-box')) && !(await v.page.locator('#squad-table .dots').first().isVisible()), 'teams: visitors see no forms, ratings or managers');
   await v.page.screenshot({ path: path.join(shots, 'team-visitor-390.png'), fullPage: true });
+  await v.page.goto(`${URL}?backend=firebase&app=1`);
+  await v.page.waitForURL(/team=/, { timeout: 5000 }).catch(() => {});
+  check(v.page.url().includes(`team=${tid}`), 'app: opening the installed app goes straight to the last team viewed');
   allErrors.push(...v.errors);
   await v.ctx.close();
 
@@ -381,6 +388,32 @@ async function addPlayer(page, [name, pos, rating]) {
   await h.ctx.close();
 
   check(allErrors.length === 0, `no console errors (team pages)${allErrors.length ? ': ' + allErrors.join(' | ') : ''}`);
+}
+
+// ---------- Installable app: manifest, icons, offline start ----------
+{
+  const ctx = await browser.newContext();
+  await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  const page = await ctx.newPage();
+  await page.goto(URL);
+  await page.waitForSelector('#app-ready', { state: 'attached' });
+  const href = await page.getAttribute('link[rel="manifest"]', 'href');
+  const m = href ? await page.evaluate(async (h) => (await fetch(h)).json(), href) : {};
+  check(m.name === '7s team manager' && m.display === 'standalone' && m.start_url === './?app=1', 'app: manifest has name, standalone display and start page');
+  const sizes = (m.icons ?? []).map((i) => i.sizes);
+  check(sizes.includes('192x192') && sizes.includes('512x512') && (m.icons ?? []).some((i) => /maskable/.test(i.purpose ?? '')), 'app: manifest lists 192, 512 and maskable icons');
+  const iconsOk = await page.evaluate(async (list) => (await Promise.all(list.map((i) => fetch(i.src)))).every((r) => r.ok && r.headers.get('content-type') === 'image/png'), m.icons ?? []);
+  check(iconsOk, 'app: every icon loads');
+  check(Boolean(await page.getAttribute('link[rel="apple-touch-icon"]', 'href')) && Boolean(await page.getAttribute('meta[name="theme-color"]', 'content')), 'app: iPhone icon and theme colour set');
+  await page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; });
+  await page.reload();
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  await ctx.setOffline(true);
+  const offlineOk = await page.reload().then(() => page.waitForSelector('#app-ready', { state: 'attached', timeout: 5000 })).then(() => true, () => false);
+  check(offlineOk, 'app: opens with no connection after the first visit');
+  await ctx.setOffline(false);
+  await ctx.close();
 }
 
 // ---------- Looks: phone and dark ----------

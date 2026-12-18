@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>7s team manager</title>
 <meta name="claude:search" content="A team manager for a 7-a-side football side. Keep a squad list, tap each player in, maybe or out for the next match, see a suggested starting seven drawn on a pitch, log scores with scorers and assists, and split players into two even teams for training. Pitch-green design with an orange bib accent, like a sports club squad app or a five/seven-a-side team tracker.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0d6a3d">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Team manager">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -76,6 +82,7 @@ main section{padding-top:20px}
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="install-btn" type="button" hidden>Install app</button>
         <a id="home-link" class="btn" href="?" hidden>My teams</a>
         <button id="share-btn" type="button" hidden>Share link</button>
         <button id="coach-btn" type="button" hidden>Manager sign in</button>
@@ -125,6 +132,7 @@ main section{padding-top:20px}
   <div id="home-out">
     <button id="home-signin" class="primary" type="button">Sign in with Google to start</button>
     <p class="muted">Players don't need an account. They just open your team's link.</p>
+    <p class="muted" id="install-hint">Use it like an app: on iPhone, open this site in Safari and tap Share → Add to Home Screen. On Android, open it in Chrome and tap ⋮ → Install app.</p>
   </div>
   <div id="home-in" hidden>
     <h3>My teams</h3>
