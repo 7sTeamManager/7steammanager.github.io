@@ -1,0 +1,60 @@
+// In-memory stand-in for the artifact `db` capability, matching the parts of
+// its API the store uses: doc/collection refs, set, update (deep merge),
+// delete and onSnapshot. Used by the Node store tests and the browser check.
+export function createFakeDb() {
+  const docs = new Map();
+  const listeners = new Set();
+  const ctl = { failNext: null, writes: [] };
+  const meta = { fromCache: false, hasPendingWrites: false };
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const depth = (p) => p.split('/').length;
+
+  const snapDoc = (path) => {
+    const d = docs.get(path);
+    return { id: path.split('/').pop(), exists: d !== undefined, data: () => (d === undefined ? undefined : clone(d)), metadata: meta };
+  };
+  const snapCol = (path) => {
+    const list = [...docs.keys()]
+      .filter((k) => k.startsWith(path + '/') && depth(k) === depth(path) + 1)
+      .sort().map(snapDoc);
+    return { docs: list, size: list.length, empty: !list.length, metadata: meta, docChanges: () => [] };
+  };
+  const notify = () => {
+    for (const l of listeners) queueMicrotask(() => l.cb(l.kind === 'doc' ? snapDoc(l.path) : snapCol(l.path)));
+  };
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  const merge = (a, b) => {
+    const out = { ...a };
+    for (const [k, v] of Object.entries(b)) out[k] = isObj(v) && isObj(a[k]) ? merge(a[k], v) : v;
+    return out;
+  };
+  const guard = (op, path) => {
+    ctl.writes.push([op, path]);
+    if (ctl.failNext) { const e = ctl.failNext; ctl.failNext = null; throw e; }
+  };
+  const listen = (kind, path, cb) => {
+    const l = { kind, path, cb };
+    listeners.add(l);
+    queueMicrotask(() => cb(kind === 'doc' ? snapDoc(path) : snapCol(path)));
+    return () => listeners.delete(l);
+  };
+  const docRef = (path) => ({
+    id: path.split('/').pop(),
+    path,
+    async get() { return snapDoc(path); },
+    async set(data) { guard('set', path); docs.set(path, clone(data)); notify(); },
+    async update(data) {
+      guard('update', path);
+      if (!docs.has(path)) throw { code: 'invalid_argument', message: 'document does not exist' };
+      docs.set(path, merge(docs.get(path), clone(data)));
+      notify();
+    },
+    async delete() { guard('delete', path); docs.delete(path); notify(); },
+    onSnapshot(cb) { return listen('doc', path, cb); },
+  });
+  const db = {
+    doc: docRef,
+    collection: (path) => ({ path, doc: (id) => docRef(`${path}/${id}`), onSnapshot: (cb) => listen('col', path, cb) }),
+  };
+  return { db, docs, ctl };
+}
