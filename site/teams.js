@@ -1,5 +1,5 @@
 // Creating teams and keeping each person's "My teams" list (team pages on Firebase).
-import { cleanTeam, cleanEmail, normaliseTeam } from './logic.js';
+import { cleanTeam, cleanEmail, normaliseTeam, validBadge } from './logic.js';
 import { newId } from './store.js';
 
 export async function createTeam(db, user, input) {
@@ -20,14 +20,15 @@ export async function createTeam(db, user, input) {
 }
 
 export function rememberTeam(db, uid, id, team) {
-  return db.doc(`users/${uid}`).merge({ teams: { [id]: { name: String(team.name), format: Number(team.format) } } });
+  const entry = { name: String(team.name), format: Number(team.format), badge: validBadge(team.badge) ? team.badge : '' };
+  return db.doc(`users/${uid}`).merge({ teams: { [id]: entry } });
 }
 
 export function watchMyTeams(db, uid, cb) {
   return db.doc(`users/${uid}`).onSnapshot((snap) => {
     const teams = snap.exists ? snap.data().teams ?? {} : {};
     cb(Object.entries(teams)
-      .map(([id, t]) => ({ id, name: normaliseTeam(t).name || 'Unnamed team', format: normaliseTeam(t).format }))
+      .map(([id, t]) => { const n = normaliseTeam(t); return { id, name: n.name || 'Unnamed team', format: n.format, badge: n.badge ?? '' }; })
       .sort((a, b) => a.name.localeCompare(b.name)));
   }, () => cb([]));
 }

@@ -227,16 +227,29 @@ export function cleanTeam(input) {
   return { ok: true, team: { name, format: toFormat(input?.format) } };
 }
 
+// A team badge: a small square picture kept as a data URL (jpeg, png or webp only).
+export const MAX_BADGE = 30000;
+const BADGE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+export const validBadge = (v) => typeof v === 'string' && v.length <= MAX_BADGE && BADGE.test(v);
+
+export function teamInitials(name) {
+  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
+}
+
 export function normaliseTeam(raw) {
   const format = toFormat(raw?.format);
   const b = Number.parseInt(raw?.bench, 10);
-  return {
+  const team = {
     name: str(raw?.name, 40),
     format,
     formation: pickFormation(format, raw?.formation),
     bench: Number.isFinite(b) ? Math.min(MAX_BENCH, Math.max(0, b)) : FORMATS[format].bench,
     ownerUid: str(raw?.ownerUid, 128),
   };
+  if (validBadge(raw?.badge)) team.badge = raw.badge;
+  return team;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

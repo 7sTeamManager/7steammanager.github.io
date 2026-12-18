@@ -24,7 +24,9 @@ service cloud.firestore {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 40
         && d.format in [5, 7, 11]
         && d.formation is string && d.formation.size() <= 12
-        && d.bench is int && d.bench >= 0 && d.bench <= 12;
+        && d.bench is int && d.bench >= 0 && d.bench <= 12
+        && (!('badge' in d) || (d.badge is string && d.badge.size() <= 30000
+            && d.badge.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')));
     }
 
     match /teams/{teamId} {

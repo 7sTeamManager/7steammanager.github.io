@@ -17,7 +17,7 @@ test('createTeam saves the team, makes the creator its manager and lists it unde
   assert.equal(team.bench, 7);
   assert.equal(team.ownerUid, 'u1');
   assert.deepEqual(fake.docs.get(`teams/${r.id}/private/access`), { ownerEmail: 'coach@x.com', managers: ['coach@x.com'] });
-  assert.deepEqual(fake.docs.get('users/u1').teams[r.id], { name: 'Rootz FC', format: 11 });
+  assert.deepEqual(fake.docs.get('users/u1').teams[r.id], { name: 'Rootz FC', format: 11, badge: '' });
 });
 
 test('createTeam refuses a blank name and writes nothing', async () => {
@@ -43,5 +43,15 @@ test('watchMyTeams lists my teams by name, and rememberTeam adds one', async () 
   await rememberTeam(fake.db, 'u1', 'b', { name: 'Zulu 5s', format: 5 });
   await rememberTeam(fake.db, 'u1', 'a', { name: 'Alpha', format: 7 });
   await tick();
-  assert.deepEqual(list, [{ id: 'a', name: 'Alpha', format: 7 }, { id: 'b', name: 'Zulu 5s', format: 5 }]);
+  assert.deepEqual(list, [{ id: 'a', name: 'Alpha', format: 7, badge: '' }, { id: 'b', name: 'Zulu 5s', format: 5, badge: '' }]);
+});
+
+test('My teams carries each team\'s badge', async () => {
+  const fake = createFakeDb();
+  let list = null;
+  watchMyTeams(fake.db, 'u1', (l) => { list = l; });
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  await rememberTeam(fake.db, 'u1', 'a', { name: 'Alpha', format: 7, badge: PNG });
+  await tick();
+  assert.equal(list[0].badge, PNG);
 });

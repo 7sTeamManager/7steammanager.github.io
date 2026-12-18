@@ -249,6 +249,7 @@ export function createStore(onChange, opts = {}) {
     if ('format' in fields && !('bench' in fields) && Number(fields.format) !== state.team.format) delete merged.bench;
     const { ownerUid, ...clean } = normaliseTeam(merged);
     const body = { ...teamRaw, ...clean };
+    if (!clean.badge) delete body.badge;
     return write(paths.team, () => db.doc(paths.team).set(body), () => { state.team = normaliseTeam(body); });
   }
   const saveTeamName = (name) => saveTeam({ name });

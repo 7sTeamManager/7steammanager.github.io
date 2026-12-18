@@ -42,6 +42,14 @@ label{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--muted)}
 #team-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;max-width:560px}
 #team-form input,#team-form select{flex:1 1 150px;background:#fff;color:#14201a;border-color:#fff}
 #team-form input{flex-basis:220px}
+.title{display:flex;align-items:center;gap:14px}
+.crest{width:60px;height:60px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);font:700 24px var(--head);border:3px solid #fff;overflow:hidden}
+.crest img{width:100%;height:100%;object-fit:cover;display:block}
+.crest.sm{width:40px;height:40px;font-size:17px;border-width:2px}
+.badge-pick{color:#fff;flex:1 1 220px;font-size:14px}
+.badge-pick input{background:transparent;border-color:rgba(255,255,255,.45);color:#fff;font-size:14px}
+@media(max-width:600px){.crest{width:46px;height:46px;font-size:19px}}
+.home #crest,.missing #crest{display:none}
 a.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid rgba(255,255,255,.45);color:#fff;text-decoration:none;font-weight:600}
 #team-form .primary{color:var(--on-accent);border-color:var(--accent);background:var(--accent)}
 nav{display:flex;gap:4px;margin-top:18px;overflow-x:auto}
@@ -60,9 +68,12 @@ main section{padding-top:20px}
 <header class="band">
   <div class="wrap">
     <div class="top">
-      <div>
-        <h1 id="team-name">Your 7s side</h1>
-        <p class="sub" id="team-sub">7-a-side team manager</p>
+      <div class="title">
+        <span id="crest" class="crest" aria-hidden="true">7s</span>
+        <div>
+          <h1 id="team-name">Your 7s side</h1>
+          <p class="sub" id="team-sub">7-a-side team manager</p>
+        </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <a id="home-link" class="btn" href="?" hidden>My teams</a>
@@ -76,8 +87,11 @@ main section{padding-top:20px}
       <select id="team-format" aria-label="Format"><option value="5">5-a-side</option><option value="7">7-a-side</option><option value="11">11-a-side</option></select>
       <select id="team-formation" aria-label="Formation"></select>
       <select id="team-bench" aria-label="Bench size"><option value="0">No bench</option><option value="1">Bench: 1</option><option value="2">Bench: 2</option><option value="3">Bench: 3</option><option value="4">Bench: 4</option><option value="5">Bench: 5</option><option value="6">Bench: 6</option><option value="7">Bench: 7</option><option value="8">Bench: 8</option><option value="9">Bench: 9</option><option value="10">Bench: 10</option><option value="11">Bench: 11</option><option value="12">Bench: 12</option></select>
+      <label class="badge-pick">Badge picture<input id="team-badge-file" type="file" accept="image/*"></label>
+      <button id="team-badge-remove" type="button">Remove badge</button>
       <button id="team-save" class="primary" type="submit">Save</button>
       <button id="team-cancel" type="button">Cancel</button>
+      <p id="team-msg" role="alert" style="flex-basis:100%;margin:0;font-weight:600;color:#ffd9c2"></p>
     </form>
     <nav aria-label="Sections">
       <a href="#match">Match</a><a href="#squad">Squad</a><a href="#results">Results</a><a href="#teams">Teams</a>
@@ -98,7 +112,8 @@ main section{padding-top:20px}
 #view-home h2{font-size:clamp(30px,6vw,44px);margin-top:8px}
 #view-home .lead{font-size:18px;margin:8px 0 18px}
 #my-teams{list-style:none;padding:0;margin:10px 0 24px;display:grid;gap:8px}
-#my-teams li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px}
+#my-teams li{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px}
+#my-teams li small{margin-left:auto}
 #my-teams a{font-family:var(--head);font-size:22px;font-weight:700;color:var(--ink)}
 #create-form{display:grid;gap:12px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:end;padding:16px;border:1.5px solid var(--accent);border-radius:14px}
 #create-form .err,#create-form button{grid-column:1/-1}

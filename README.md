@@ -15,6 +15,7 @@ Free team pages for grassroots football: 5, 7 and 11-a-side. A manager creates t
 ## Features
 
 - **Team pages:** sign in with Google, create a team (5, 7 or 11-a-side), and share its link. Anyone with the link sees it view-only, with no account needed. There is no public list of teams.
+- **Badge:** managers upload a picture in Team settings; it is cropped to a square and shrunk to a few KB, stored with the team. No picture shows the team's initials.
 - **Managers:** the creator plus anyone an existing manager adds by Google email (up to 10). Only managers can edit, and only managers see the manager list and ability ratings. The creator can't be removed.
 - **Formations and bench:** 5-a-side (1-2-1, 2-2, 2-1-1, 1-1-2, 3-1; bench 3), 7-a-side (2-3-1, 3-2-1, 3-1-2, 2-1-2-1, 2-2-2, 1-3-2; bench 5), 11-a-side (4-4-2, 4-3-3, 4-2-3-1, 4-5-1, 4-1-4-1, 4-4-1-1, 4-3-2-1, 4-1-2-1-2, 3-5-2, 3-4-3, 3-4-1-2, 5-3-2, 5-4-1; bench 7). Managers can change both.
 
@@ -55,9 +56,9 @@ Every push to `main` runs the unit tests in GitHub Actions. If they pass, the `s
 ## Tests
 
 ```bash
-npm test                                  # 76 unit tests (Node 22+, no install needed)
+npm test                                  # 81 unit tests (Node 22+, no install needed)
 npm install && npx playwright install chromium
-npm run test:browser                      # 60 checks in headless Chromium
+npm run test:browser                      # 64 checks in headless Chromium
 ```
 
 The browser check clicks through the whole app in local mode, against an in-memory stand-in for the claude.ai database (`tests/fake-db.js`), and on team pages against a pretend Firebase shared by several browsers that enforces the same rules as `firestore.rules` (owner, co-manager, visitor, signed-in stranger, missing team). It checks for console errors and horizontal scrolling, and saves screenshots at phone and desktop sizes in light and dark to `test-results/screenshots/`.
