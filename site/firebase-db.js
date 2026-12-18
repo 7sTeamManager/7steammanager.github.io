@@ -29,6 +29,7 @@ export function createFirebaseDb(sdk, firestore) {
       set: (data) => wrap(sdk.setDoc(ref, data)),
       // Merge, not replace: nested maps such as availability combine.
       update: (data) => wrap(sdk.setDoc(ref, data, { merge: true })),
+      merge: (data) => wrap(sdk.setDoc(ref, data, { merge: true })),
       delete: () => wrap(sdk.deleteDoc(ref)),
       onSnapshot: (next, error) => listen(ref, toDocSnap, next, error),
     };
