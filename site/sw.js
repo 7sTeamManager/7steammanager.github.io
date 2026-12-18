@@ -1,7 +1,7 @@
 // Offline start for the installed app. Own files: network first (so updates
 // arrive straight away), cached copy when offline. Firebase's library files are
 // versioned, so they are cached once. Database and sign-in traffic is untouched.
-const CACHE = 'team-manager-v1';
+const CACHE = 'team-manager-v2';
 const SHELL = [
   './', 'index.html', 'app.js', 'store.js', 'logic.js', 'teams.js', 'home.js', 'badge.js',
   'firebase-db.js', 'firebase-connect.js', 'firebase-config.js', 'manifest.webmanifest',
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => keep(req, res))));
     return;
   }
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.includes('/__/')) return; // leave sign-in pages alone
   e.respondWith(fetch(req).then((res) => keep(req, res)).catch(() => caches.match(req, { ignoreSearch: true })
     .then((hit) => hit || (req.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
 });

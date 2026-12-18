@@ -1,5 +1,5 @@
 // Loads the Firebase web SDK and returns the shared database plus coach sign-in.
-import { FIREBASE_CONFIG, FIREBASE_SDK } from './firebase-config.js';
+import { FIREBASE_CONFIG, FIREBASE_SDK, authDomainFor } from './firebase-config.js';
 import { createFirebaseDb } from './firebase-db.js';
 
 export async function connectFirebase() {
@@ -8,14 +8,17 @@ export async function connectFirebase() {
     import(`${FIREBASE_SDK}/firebase-firestore.js`),
     import(`${FIREBASE_SDK}/firebase-auth.js`),
   ]);
-  const app = appSdk.initializeApp(FIREBASE_CONFIG);
+  const app = appSdk.initializeApp({ ...FIREBASE_CONFIG, authDomain: authDomainFor(location.hostname) });
   const auth = authSdk.getAuth(app);
   return {
     db: createFirebaseDb(fsSdk, fsSdk.getFirestore(app)),
     onUser: (cb) => authSdk.onAuthStateChanged(auth, cb),
-    // Pop-up first; if the browser won't open one, sign in on a full page instead.
+    // Installed app: sign in on the same screen. Otherwise a pop-up first, and a
+    // full-page sign-in if the browser won't open one.
     signIn: async () => {
       const provider = new authSdk.GoogleAuthProvider();
+      const installed = globalThis.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+      if (installed && authSdk.signInWithRedirect) return authSdk.signInWithRedirect(auth, provider);
       try {
         return await authSdk.signInWithPopup(auth, provider);
       } catch (err) {

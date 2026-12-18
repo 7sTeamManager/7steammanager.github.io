@@ -33,6 +33,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Self-host the Firebase sign-in helper (same-domain sign-in for Safari and iPhone)
+        run: |
+          mkdir -p site/__/auth site/__/firebase
+          base=https://fir-team-manager.firebaseapp.com
+          for f in handler iframe links; do curl -fsSL "$base/__/auth/$f" -o "site/__/auth/$f.html"; done
+          for f in handler.js experiments.js iframe.js links.js; do curl -fsSL "$base/__/auth/$f" -o "site/__/auth/$f"; done
+          curl -fsSL "$base/__/firebase/init.json" -o site/__/firebase/init.json
+          ls -la site/__/auth site/__/firebase
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

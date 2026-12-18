@@ -15,3 +15,9 @@ export const FIREBASE_CONFIG = {
 export const FIREBASE_HOSTS = ['7s-team-manager.github.io', '7steammanager.github.io', 'agzzgaara.github.io'];
 
 export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
+
+// Sites that host Firebase's sign-in helper files themselves (copied in at deploy
+// by .github/workflows/pages.yml). Signing in through the site's own domain
+// avoids the cross-site storage that Safari and iPhones block.
+export const SELF_HOSTED_AUTH = ['7steammanager.github.io'];
+export const authDomainFor = (hostname) => (SELF_HOSTED_AUTH.includes(hostname) ? hostname : FIREBASE_CONFIG.authDomain);
