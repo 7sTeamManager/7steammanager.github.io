@@ -37,9 +37,19 @@ jobs:
         run: |
           mkdir -p site/__/auth site/__/firebase
           base=https://fir-team-manager.firebaseapp.com
-          for f in handler iframe links; do curl -fsSL "$base/__/auth/$f" -o "site/__/auth/$f.html"; done
-          for f in handler.js experiments.js iframe.js links.js; do curl -fsSL "$base/__/auth/$f" -o "site/__/auth/$f"; done
-          curl -fsSL "$base/__/firebase/init.json" -o site/__/firebase/init.json
+          get() { # get <url path> <save as> <required|optional>
+            code=$(curl -sSL -w '%{http_code}' -o "$2" "$base$1" || echo 000)
+            echo "$code  $1"
+            if [ "$code" != 200 ]; then rm -f "$2"; [ "$3" = optional ] || { echo "::error::$1 returned $code"; exit 1; }; fi
+          }
+          get /__/auth/handler        site/__/auth/handler.html     required
+          get /__/auth/handler.js     site/__/auth/handler.js       required
+          get /__/auth/experiments.js site/__/auth/experiments.js   optional
+          get /__/auth/iframe         site/__/auth/iframe.html      required
+          get /__/auth/iframe.js      site/__/auth/iframe.js        required
+          get /__/auth/links          site/__/auth/links.html       optional
+          get /__/auth/links.js       site/__/auth/links.js         optional
+          get /__/firebase/init.json  site/__/firebase/init.json    required
           ls -la site/__/auth site/__/firebase
       - uses: actions/upload-pages-artifact@v3
         with:
