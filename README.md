@@ -1,8 +1,8 @@
 # 7s Team Manager
 
-[![Test and deploy](https://github.com/Agzzgaara/7s-team-manager/actions/workflows/pages.yml/badge.svg)](https://github.com/Agzzgaara/7s-team-manager/actions/workflows/pages.yml)
+[![Test and deploy](https://github.com/7sTeamManager/7steammanager.github.io/actions/workflows/pages.yml/badge.svg)](https://github.com/7sTeamManager/7steammanager.github.io/actions/workflows/pages.yml)
 
-**Live: https://agzzgaara.github.io/7s-team-manager/** (sign in with Google to create a team)
+**Live: https://7steammanager.github.io/** (sign in with Google to create a team)
 
 Free team pages for grassroots football: 5, 7 and 11-a-side. A manager creates their team's page, keeps the squad, availability, lineup, results and stats there, and shares one link with the players.
 
