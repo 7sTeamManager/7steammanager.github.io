@@ -50,6 +50,11 @@ export function createFakeDb() {
       docs.set(path, merge(docs.get(path), clone(data)));
       notify();
     },
+    async merge(data) {
+      guard('merge', path);
+      docs.set(path, docs.has(path) ? merge(docs.get(path), clone(data)) : clone(data));
+      notify();
+    },
     async delete() { guard('delete', path); docs.delete(path); notify(); },
     onSnapshot(cb, error) { return listen('doc', path, cb, error); },
   });
