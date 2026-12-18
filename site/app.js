@@ -1,8 +1,9 @@
 import {
   POSITIONS, escapeHtml as esc, cleanPlayer, cleanResult, nextAvailability,
   availabilitySummary, suggestLineup, nextFixture, splitTeams, teamRecord, playerStats,
-  FORMATS, formationRows, formationFor, addManager, removeManager,
+  FORMATS, formationRows, formationFor, addManager, removeManager, teamInitials,
 } from './logic.js';
+import { makeBadge } from './badge.js';
 import { createStore } from './store.js';
 import { rememberTeam } from './teams.js';
 import { startHome } from './home.js';
@@ -93,8 +94,13 @@ import { connectFirebase } from './firebase-connect.js';
     $('view-missing').hidden = !missing;
     $('team-name').textContent = missing ? 'Team not found' : s.team.name || `Your ${s.team.format}s side`;
     $('team-sub').textContent = missing ? '' : `${s.team.format}-a-side · ${s.team.formation}`;
-    if (fb && !ui.remembered && store.isManager() && s.team.name) {
-      ui.remembered = true;
+    const crest = s.team.badge ? `<img src="${esc(s.team.badge)}" alt="">` : esc(teamInitials(s.team.name) || `${s.team.format}s`);
+    if ($('crest').dataset.key !== crest) { $('crest').innerHTML = crest; $('crest').dataset.key = crest; }
+    $('team-badge-remove').hidden = !s.team.badge;
+    // Keep this manager's "My teams" entry in step with the team's name, format and badge.
+    const rememberKey = `${s.team.name}|${s.team.format}|${s.team.badge ?? ''}`;
+    if (fb && store.isManager() && s.team.name && ui.remembered !== rememberKey) {
+      ui.remembered = rememberKey;
       rememberTeam(fb.db, s.user.uid, teamId, s.team).catch(() => { ui.remembered = false; });
     }
     renderManagers(s);
@@ -466,6 +472,9 @@ import { connectFirebase } from './firebase-connect.js';
       fillFormations(s.team.format, s.team.formation);
       $('team-bench').value = String(s.team.bench);
       $('team-name-input').focus();
+    } else if (el.id === 'team-badge-remove') {
+      await store.saveTeam({ badge: '' });
+      render();
     } else if (el.matches('button.mgr-remove')) {
       const r = removeManager(s.access, el.dataset.email);
       if (!r.ok) { $('mgr-error').textContent = r.error; return; }
@@ -520,10 +529,18 @@ import { connectFirebase } from './firebase-connect.js';
 
   $('team-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const ok = await store.saveTeam({
+    const fields = {
       name: $('team-name-input').value, format: $('team-format').value, formation: $('team-formation').value, bench: $('team-bench').value,
-    });
-    if (ok) $('team-form').hidden = true;
+    };
+    const file = $('team-badge-file').files?.[0];
+    $('team-msg').textContent = '';
+    if (file) {
+      try { fields.badge = await makeBadge(file); } catch (err) { $('team-msg').textContent = err.message; return; }
+    }
+    if (await store.saveTeam(fields)) {
+      $('team-form').hidden = true;
+      $('team-badge-file').value = '';
+    }
     render();
   });
 

@@ -1,5 +1,5 @@
 // The home page on the team-pages site: sign in, My teams, create a team.
-import { escapeHtml as esc } from './logic.js';
+import { escapeHtml as esc, teamInitials } from './logic.js';
 import { createTeam, watchMyTeams } from './teams.js';
 
 export function startHome(fb, { linkTo }) {
@@ -13,7 +13,7 @@ export function startHome(fb, { linkTo }) {
 
   const drawTeams = (teams) => {
     $('my-teams').innerHTML = teams.length
-      ? teams.map((t) => `<li><a href="${esc(linkTo(t.id))}">${esc(t.name)}</a><small>${t.format}-a-side</small></li>`).join('')
+      ? teams.map((t) => `<li><span class="crest sm" aria-hidden="true">${t.badge ? `<img src="${esc(t.badge)}" alt="">` : esc(teamInitials(t.name))}</span><a href="${esc(linkTo(t.id))}">${esc(t.name)}</a><small>${t.format}-a-side</small></li>`).join('')
       : '<li class="muted">No teams yet. Create your first one below.</li>';
   };
 

@@ -181,6 +181,7 @@ async function addPlayer(page, [name, pos, rating]) {
     if (p[0] !== 'teams') return false;
     const t = p[1];
     if (p.length === 2) {
+      if (data && 'badge' in data && !(typeof data.badge === 'string' && data.badge.length <= 30000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data.badge))) return false;
       const old = docs.get(path);
       return old ? managerOf(t, u) && data?.ownerUid === old.ownerUid : data?.ownerUid === u.uid;
     }
@@ -283,6 +284,7 @@ async function addPlayer(page, [name, pos, rating]) {
   await o.page.waitForFunction(() => document.getElementById('team-name').textContent === 'Rootz FC');
   check((await o.page.textContent('#team-sub')).includes('11-a-side · 4-4-2'), 'teams: new team shows 11-a-side 4-4-2');
   check((await o.page.locator('#pitch .slot').count()) === 11, 'teams: 11-a-side pitch has 11 spots');
+  check((await o.page.textContent('#crest')).trim() === 'RF', 'teams: a team with no badge shows its initials');
   await o.page.waitForFunction(() => !document.body.classList.contains('ro'));
   check(true, 'teams: the creator can edit');
 
@@ -305,7 +307,12 @@ async function addPlayer(page, [name, pos, rating]) {
   await o.page.selectOption('#team-formation', '3-5-2');
   check((await o.page.inputValue('#team-bench')) === '7', 'teams: 11-a-side bench starts at 7');
   await o.page.selectOption('#team-bench', '9');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await o.page.setInputFiles('#team-badge-file', { name: 'badge.png', mimeType: 'image/png', buffer: png });
   await o.page.click('#team-save');
+  await o.page.waitForSelector('#crest img', { timeout: 5000 });
+  const badge = docs.get(`teams/${tid}`).badge ?? '';
+  check(/^data:image\/(webp|jpeg);base64,/.test(badge) && badge.length <= 30000, `teams: badge shrunk and saved (${badge.length} chars)`);
   await o.page.waitForFunction(() => document.getElementById('team-sub').textContent.includes('3-5-2'));
   check(docs.get(`teams/${tid}`).bench === 9 && docs.get(`teams/${tid}`).ownerUid === 'u-owner', 'teams: formation and bench saved, owner kept');
 
@@ -329,6 +336,7 @@ async function addPlayer(page, [name, pos, rating]) {
   const v = await openAs('nobody', teamUrl, { width: 390, height: 844 });
   await v.page.waitForFunction(() => document.getElementById('fixture-card').textContent.includes('Northside'));
   check(/View only/.test(await v.page.textContent('#note')), 'teams: visitors see view-only');
+  check(await v.page.isVisible('#crest img'), 'teams: visitors see the badge');
   const sawLineup = await v.page.waitForFunction(() => document.getElementById('pitch').textContent.includes('Kwame'), null, { timeout: 4000 }).then(() => true, () => false);
   check(sawLineup, 'teams: visitors see the saved lineup');
   await v.page.click('a[href="#squad"]');
@@ -369,6 +377,7 @@ async function addPlayer(page, [name, pos, rating]) {
   await h.page.click('#home-signin');
   await h.page.waitForFunction(() => document.getElementById('my-teams').textContent.includes('Rootz FC'));
   check(true, 'teams: My teams lists the new team');
+  check(await h.page.isVisible('#my-teams .crest img'), 'teams: My teams shows the badge');
   await h.page.screenshot({ path: path.join(shots, 'home-1280.png'), fullPage: true });
   allErrors.push(...h.errors);
   await h.ctx.close();
