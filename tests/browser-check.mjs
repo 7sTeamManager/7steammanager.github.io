@@ -158,80 +158,222 @@ async function addPlayer(page, [name, pos, rating]) {
   await ctx.close();
 }
 
-// ---------- GitHub Pages mode: a pretend Firebase served in place of gstatic ----------
+// ---------- Team pages: a pretend Firebase, shared by every browser, enforcing the rules ----------
 {
+  // The pretend database lives here in Node so several browsers (owner, visitor, co-manager) share it.
+  const docs = new Map();
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = isObj(v) && isObj(a?.[k]) ? merge(a[k], v) : v; return o; };
+  const seg = (p) => p.split('/');
+  const managerOf = (t, u) => Boolean(u?.email) && (docs.get(`teams/${t}/private/access`)?.managers ?? []).includes(u.email.toLowerCase());
+  // Mirrors firestore.rules.
+  function canRead(path, u) {
+    const p = seg(path);
+    if (p[0] === 'users') return u?.uid === p[1];
+    if (p[0] !== 'teams') return false;
+    if (p[2] === 'private') return managerOf(p[1], u);
+    return true;
+  }
+  function canWrite(path, data, u) {
+    const p = seg(path);
+    if (!u) return false;
+    if (p[0] === 'users') return u.uid === p[1];
+    if (p[0] !== 'teams') return false;
+    const t = p[1];
+    if (p.length === 2) {
+      const old = docs.get(path);
+      return old ? managerOf(t, u) && data?.ownerUid === old.ownerUid : data?.ownerUid === u.uid;
+    }
+    if (p[2] === 'private' && p[3] === 'access') {
+      const old = docs.get(path);
+      if (!old) return docs.get(`teams/${t}`)?.ownerUid === u.uid && data?.managers?.includes(u.email.toLowerCase());
+      return managerOf(t, u) && data?.ownerEmail === old.ownerEmail && data?.managers?.includes(old.ownerEmail);
+    }
+    return managerOf(t, u);
+  }
+  const shared = {
+    read(kind, path, u) {
+      if (!canRead(path, u)) return { error: 'permission-denied' };
+      if (kind === 'doc') return { exists: docs.has(path), data: docs.get(path) ?? null };
+      const n = seg(path).length + 1;
+      return { docs: [...docs.keys()].filter((k) => k.startsWith(path + '/') && seg(k).length === n).sort().map((k) => ({ id: seg(k).pop(), data: docs.get(k) })) };
+    },
+    write(op, path, data, isMerge, u) {
+      const next = op === 'delete' ? null : isMerge && docs.has(path) ? merge(docs.get(path), data) : data;
+      if (!canWrite(path, next, u)) return { error: 'permission-denied' };
+      if (op === 'delete') docs.delete(path); else docs.set(path, next);
+      return { ok: true };
+    },
+  };
   const FAKE_SDK = {
     app: 'export const initializeApp = (config) => ({ options: config });',
-    auth: `const A = (globalThis.__auth ??= { user: null, ls: new Set() });
-      const fire = () => A.ls.forEach((cb) => cb(A.user));
+    auth: `const KEY = '__fbUser'; const ls = new Set();
+      const cur = () => JSON.parse(sessionStorage.getItem(KEY) || 'null');
       export const getAuth = () => ({});
       export class GoogleAuthProvider {}
-      export function onAuthStateChanged(auth, cb) { A.ls.add(cb); queueMicrotask(() => cb(A.user)); return () => A.ls.delete(cb); }
-      export async function signInWithPopup() { A.user = { uid: 'coach-1', displayName: 'Test Coach' }; fire(); return { user: A.user }; }
-      export async function signOut() { A.user = null; fire(); }`,
-    firestore: `const S = (globalThis.__fs ??= { docs: new Map(), ls: new Set() });
-      const clone = (v) => JSON.parse(JSON.stringify(v));
+      export function onAuthStateChanged(a, cb) { ls.add(cb); queueMicrotask(() => cb(cur())); return () => ls.delete(cb); }
+      export async function signInWithPopup() { const u = globalThis.__nextUser; sessionStorage.setItem(KEY, JSON.stringify(u)); ls.forEach((cb) => cb(u)); return { user: u }; }
+      export async function signOut() { sessionStorage.removeItem(KEY); ls.forEach((cb) => cb(null)); }`,
+    firestore: `const user = () => JSON.parse(sessionStorage.getItem('__fbUser') || 'null');
+      const fail = (code) => Object.assign(new Error(code), { code });
       const meta = { fromCache: false, hasPendingWrites: false };
-      const depth = (p) => p.split('/').length;
-      const snapDoc = (path) => { const d = S.docs.get(path); return { id: path.split('/').pop(), exists: () => d !== undefined, data: () => (d === undefined ? undefined : clone(d)), metadata: meta }; };
-      const snapCol = (path) => { const docs = [...S.docs.keys()].filter((k) => k.startsWith(path + '/') && depth(k) === depth(path) + 1).sort().map(snapDoc); return { docs, size: docs.length, empty: !docs.length, metadata: meta }; };
-      const notify = () => S.ls.forEach((l) => queueMicrotask(() => l.next(l.kind === 'doc' ? snapDoc(l.path) : snapCol(l.path))));
-      const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
-      const merge = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b)) o[k] = isObj(v) && isObj(a?.[k]) ? merge(a[k], v) : v; return o; };
-      const guard = () => { if (globalThis.__denyWrites) throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); };
       export const getFirestore = () => ({});
       export const doc = (fs, path) => ({ kind: 'doc', path });
       export const collection = (fs, path) => ({ kind: 'col', path });
-      export async function setDoc(ref, data, opts) { guard(); S.docs.set(ref.path, opts?.merge ? merge(S.docs.get(ref.path) ?? {}, clone(data)) : clone(data)); notify(); }
-      export async function deleteDoc(ref) { guard(); S.docs.delete(ref.path); notify(); }
-      export function onSnapshot(ref, next) { const l = { ...ref, next }; S.ls.add(l); queueMicrotask(() => next(ref.kind === 'doc' ? snapDoc(ref.path) : snapCol(ref.path))); return () => S.ls.delete(l); }`,
+      export async function setDoc(ref, data, opts) { const r = await globalThis.__fsWrite('set', ref.path, JSON.parse(JSON.stringify(data)), Boolean(opts?.merge), user()); if (r.error) throw fail(r.error); }
+      export async function deleteDoc(ref) { const r = await globalThis.__fsWrite('delete', ref.path, null, false, user()); if (r.error) throw fail(r.error); }
+      export function onSnapshot(ref, next, error) {
+        let last = null; let stop = false;
+        const tick = async () => {
+          if (stop) return;
+          const r = await globalThis.__fsRead(ref.kind, ref.path, user());
+          if (stop) return;
+          if (r.error) { stop = true; error?.(fail(r.error)); return; }
+          const key = JSON.stringify(r);
+          if (key !== last) {
+            last = key;
+            if (ref.kind === 'doc') next({ id: ref.path.split('/').pop(), exists: () => r.exists, data: () => r.data ?? undefined, metadata: meta });
+            else { const d = r.docs.map((x) => ({ id: x.id, exists: () => true, data: () => x.data, metadata: meta })); next({ docs: d, size: d.length, empty: !d.length, metadata: meta }); }
+          }
+          setTimeout(tick, 120);
+        };
+        tick();
+        return () => { stop = true; };
+      }`,
   };
-  const init = `globalThis.__fs = { docs: new Map([
-      ['players/k1', { name: 'Kwame Mensah', pos: 'GK', rating: 4 }],
-      ['players/k2', { name: 'Danny Okafor', pos: 'DEF', rating: 4 }],
-      ['fixtures/x1', { date: '${isoDay(2)}', time: '10:00', opponent: 'Northside Athletic', venue: 'Trent Park', availability: { k2: 'maybe' }, result: null }],
-    ]), ls: new Set() };`;
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  await ctx.addInitScript(init);
-  await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
-  await ctx.route(/firebasejs\/[^/]+\/firebase-(app|auth|firestore)\.js/, (r) => r.fulfill({
-    status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' },
-    body: FAKE_SDK[r.request().url().match(/firebase-(app|auth|firestore)\.js/)[1]],
-  }));
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`${URL}?backend=firebase`);
-  await page.waitForFunction(() => document.querySelector('#fixture-card')?.textContent.includes('Northside'), null, { timeout: 8000 });
+  const people = {
+    owner: { uid: 'u-owner', email: 'Owner@x.com', displayName: 'Owner' },
+    co: { uid: 'u-co', email: 'co@x.com', displayName: 'Co' },
+    other: { uid: 'u-other', email: 'other@x.com', displayName: 'Other' },
+  };
+  async function openAs(who, url, viewport = { width: 1280, height: 900 }) {
+    const ctx = await browser.newContext({ viewport });
+    await ctx.addInitScript(`globalThis.__nextUser = ${JSON.stringify(people[who] ?? null)};`);
+    await ctx.exposeFunction('__fsRead', (kind, path, u) => shared.read(kind, path, u));
+    await ctx.exposeFunction('__fsWrite', (op, path, data, isMerge, u) => shared.write(op, path, data, isMerge, u));
+    await ctx.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+    await ctx.route(/firebasejs\/[^/]+\/firebase-(app|auth|firestore)\.js/, (r) => r.fulfill({
+      status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' },
+      body: FAKE_SDK[r.request().url().match(/firebase-(app|auth|firestore)\.js/)[1]],
+    }));
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.goto(url);
+    await page.waitForSelector('#app-ready', { state: 'attached', timeout: 8000 });
+    return { ctx, page, errors };
+  }
+  const allErrors = [];
 
-  check(/View only/.test(await page.textContent('#note')), 'firebase: visitors see a view-only note');
-  check((await page.textContent('#coach-btn')).trim() === 'Coach sign in' && await page.isVisible('#coach-btn'), 'firebase: coach sign-in button shows');
-  check(await page.locator('#avail-list button.avail').first().isDisabled(), 'firebase: visitors cannot tap availability');
-  check(!(await page.isVisible('#fx-result')), 'firebase: visitors get no score button');
-  await page.click('a[href="#squad"]');
-  check(!(await page.isVisible('#player-form')) && !(await page.locator('#squad-table .dots').first().isVisible()), 'firebase: visitors see no add form and no ability ratings');
+  // Owner: sign in on the home page, create an 11-a-side team.
+  const o = await openAs('owner', `${URL}?backend=firebase`);
+  check(await o.page.isVisible('#home-signin') && !(await o.page.isVisible('nav')), 'teams: home page asks to sign in, no team tabs');
+  await o.page.click('#home-signin');
+  await o.page.waitForSelector('#create-form', { state: 'visible' });
+  await o.page.click('#create-team');
+  check(/team name/i.test(await o.page.textContent('#create-error')), 'teams: a blank team name is refused');
+  await o.page.fill('#new-team-name', 'Rootz FC');
+  await o.page.selectOption('#new-team-format', '11');
+  await o.page.click('#create-team');
+  await o.page.waitForURL(/team=/);
+  const teamUrl = o.page.url();
+  const tid = new globalThis.URL(teamUrl).searchParams.get('team');
+  await o.page.waitForSelector('#app-ready', { state: 'attached' });
+  await o.page.waitForFunction(() => document.getElementById('team-name').textContent === 'Rootz FC');
+  check((await o.page.textContent('#team-sub')).includes('11-a-side · 4-4-2'), 'teams: new team shows 11-a-side 4-4-2');
+  check((await o.page.locator('#pitch .slot').count()) === 11, 'teams: 11-a-side pitch has 11 spots');
+  await o.page.waitForFunction(() => !document.body.classList.contains('ro'));
+  check(true, 'teams: the creator can edit');
 
-  await page.click('#coach-btn');
-  await page.waitForFunction(() => document.getElementById('coach-btn').textContent === 'Sign out');
-  check(await page.isVisible('#player-form'), 'firebase: signing in turns editing on');
-  await addPlayer(page, ['Mo Sesay', 'MID', 3]);
-  await page.waitForFunction(() => [...globalThis.__fs.docs.values()].some((d) => d.name === 'Mo Sesay'));
-  check(true, 'firebase: new player saved to players/<id>');
-  await page.click('a[href="#match"]');
-  await page.click('#avail-list button.avail:has-text("Kwame")');
-  await page.waitForFunction(() => globalThis.__fs.docs.get('fixtures/x1').availability.k1 === 'in');
-  check(await page.evaluate(() => globalThis.__fs.docs.get('fixtures/x1').availability.k2 === 'maybe'), 'firebase: availability tap merges, keeping other replies');
+  await o.page.click('a[href="#squad"]');
+  for (const p of [['Kwame Mensah', 'GK', 4], ['Danny Okafor', 'DEF', 5], ['Tariq Hussain', 'MID', 5]]) await addPlayer(o.page, p);
+  await o.page.waitForFunction(() => document.querySelectorAll('#squad-table tbody tr').length === 3);
+  const pubPlayers = [...docs.entries()].filter(([k]) => k.startsWith(`teams/${tid}/players/`)).map(([, v]) => v);
+  check(pubPlayers.length === 3 && pubPlayers.every((v) => v.rating === undefined), 'teams: player list saved without ratings');
+  check(Object.values(docs.get(`teams/${tid}/private/ratings`)?.ratings ?? {}).sort().join() === '4,5,5', 'teams: ratings saved privately');
 
-  await page.evaluate(() => { globalThis.__denyWrites = true; });
-  await page.click('a[href="#squad"]');
-  await addPlayer(page, ['Blocked Player', 'MID', 3]);
-  await page.waitForFunction(() => /view this squad but not change/.test(document.getElementById('note').textContent));
-  check(true, 'firebase: a refused save switches to view-only with a message');
+  await o.page.fill('#mgr-email', 'not-an-email');
+  await o.page.click('#mgr-add');
+  check(/valid email/.test(await o.page.textContent('#mgr-error')), 'teams: a bad manager email is refused');
+  await o.page.fill('#mgr-email', 'CO@x.com');
+  await o.page.click('#mgr-add');
+  await o.page.waitForFunction(() => document.getElementById('managers-list').textContent.includes('co@x.com'));
+  check(docs.get(`teams/${tid}/private/access`).managers.includes('co@x.com'), 'teams: co-manager added');
 
-  await page.screenshot({ path: path.join(shots, 'firebase-1280-light.png'), fullPage: true });
-  check(errors.length === 0, `no console errors (firebase)${errors.length ? ': ' + errors.join(' | ') : ''}`);
-  await ctx.close();
+  await o.page.click('#edit-team');
+  await o.page.selectOption('#team-formation', '3-5-2');
+  check((await o.page.inputValue('#team-bench')) === '7', 'teams: 11-a-side bench starts at 7');
+  await o.page.selectOption('#team-bench', '9');
+  await o.page.click('#team-save');
+  await o.page.waitForFunction(() => document.getElementById('team-sub').textContent.includes('3-5-2'));
+  check(docs.get(`teams/${tid}`).bench === 9 && docs.get(`teams/${tid}`).ownerUid === 'u-owner', 'teams: formation and bench saved, owner kept');
+
+  await o.page.click('a[href="#match"]');
+  await o.page.fill('#fx-opponent', 'Northside Athletic');
+  await o.page.fill('#fx-date', isoDay(2));
+  await o.page.click('#fx-save');
+  await o.page.waitForFunction(() => document.getElementById('fixture-card').textContent.includes('Northside'));
+  for (const n of ['Kwame', 'Danny', 'Tariq']) await o.page.click(`#avail-list button.avail:has-text("${n}")`);
+  await o.page.waitForFunction(() => /3 in/.test(document.getElementById('headcount').textContent));
+  check(/8 more needed for a full eleven/.test(await o.page.textContent('#headcount')), 'teams: headcount counts to eleven');
+  const fxDoc = [...docs.entries()].find(([k]) => k.startsWith(`teams/${tid}/fixtures/`))?.[1];
+  check(fxDoc?.lineup?.slots?.length === 11 && fxDoc.lineup.slots.some((x) => x.id), 'teams: lineup saved with the availability');
+  await o.page.click('#share-btn');
+  check((await o.page.inputValue('#share-link')).includes(`team=${tid}`), 'teams: share link shows the team link');
+  await o.page.screenshot({ path: path.join(shots, 'team-owner-1280.png'), fullPage: true });
+  allErrors.push(...o.errors);
+  await o.ctx.close();
+
+  // Visitor: no account, opens the link.
+  const v = await openAs('nobody', teamUrl, { width: 390, height: 844 });
+  await v.page.waitForFunction(() => document.getElementById('fixture-card').textContent.includes('Northside'));
+  check(/View only/.test(await v.page.textContent('#note')), 'teams: visitors see view-only');
+  const sawLineup = await v.page.waitForFunction(() => document.getElementById('pitch').textContent.includes('Kwame'), null, { timeout: 4000 }).then(() => true, () => false);
+  check(sawLineup, 'teams: visitors see the saved lineup');
+  await v.page.click('a[href="#squad"]');
+  check(!(await v.page.isVisible('#player-form')) && !(await v.page.isVisible('#managers-box')) && !(await v.page.locator('#squad-table .dots').first().isVisible()), 'teams: visitors see no forms, ratings or managers');
+  await v.page.screenshot({ path: path.join(shots, 'team-visitor-390.png'), fullPage: true });
+  allErrors.push(...v.errors);
+  await v.ctx.close();
+
+  // Co-manager: signs in from the link, can edit, team lands in their list.
+  const c = await openAs('co', teamUrl);
+  await c.page.click('#coach-btn');
+  await c.page.waitForFunction(() => !document.body.classList.contains('ro'));
+  check(true, 'teams: co-manager can edit after signing in');
+  await c.page.waitForFunction((t) => Boolean(window.__fsRead), tid);
+  for (let i = 0; i < 20 && !docs.get('users/u-co')?.teams?.[tid]; i++) await new Promise((r) => setTimeout(r, 100));
+  check(docs.get('users/u-co')?.teams?.[tid]?.name === 'Rootz FC', 'teams: team added to co-manager\'s My teams');
+  allErrors.push(...c.errors);
+  await c.ctx.close();
+
+  // Someone else signed in: still view-only, private docs refused.
+  const x = await openAs('other', teamUrl);
+  await x.page.click('#coach-btn');
+  await x.page.waitForFunction(() => document.getElementById('coach-btn').textContent === 'Sign out');
+  await new Promise((r) => setTimeout(r, 400));
+  check(await x.page.evaluate(() => document.body.classList.contains('ro')), 'teams: a signed-in non-manager stays view-only');
+  allErrors.push(...x.errors);
+  await x.ctx.close();
+
+  // A link to a team that doesn't exist.
+  const m = await openAs('nobody', `${URL}?backend=firebase&team=nope123`);
+  await m.page.waitForFunction(() => document.getElementById('team-name').textContent === 'Team not found');
+  check(await m.page.isVisible('#view-missing') && !(await m.page.isVisible('nav')), 'teams: a missing team says so');
+  allErrors.push(...m.errors);
+  await m.ctx.close();
+
+  // Owner's home page lists the team.
+  const h = await openAs('owner', `${URL}?backend=firebase`);
+  await h.page.click('#home-signin');
+  await h.page.waitForFunction(() => document.getElementById('my-teams').textContent.includes('Rootz FC'));
+  check(true, 'teams: My teams lists the new team');
+  await h.page.screenshot({ path: path.join(shots, 'home-1280.png'), fullPage: true });
+  allErrors.push(...h.errors);
+  await h.ctx.close();
+
+  check(allErrors.length === 0, `no console errors (team pages)${allErrors.length ? ': ' + allErrors.join(' | ') : ''}`);
 }
 
 // ---------- Looks: phone and dark ----------

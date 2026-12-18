@@ -253,7 +253,7 @@ test('each format has its formations, a default and a bench size', () => {
   assert.deepEqual(FORMATS[7].formations, ['2-3-1', '3-2-1', '3-1-2', '2-1-2-1', '2-2-2', '1-3-2']);
   assert.deepEqual([FORMATS[7].default, FORMATS[7].bench], ['2-3-1', 5]);
   assert.deepEqual(FORMATS[11].formations, ['4-4-2', '4-3-3', '4-2-3-1', '4-5-1', '4-1-4-1', '4-4-1-1', '4-3-2-1', '4-1-2-1-2', '3-5-2', '3-4-3', '3-4-1-2', '5-3-2', '5-4-1']);
-  assert.deepEqual([FORMATS[11].default, FORMATS[11].bench], ['4-4-2', 5]);
+  assert.deepEqual([FORMATS[11].default, FORMATS[11].bench], ['4-4-2', 7]);
 });
 
 test('every formation fields the right number of outfield players', () => {
@@ -304,7 +304,7 @@ test('cleanTeam needs a name and keeps the format to 7 or 11', () => {
 });
 
 test('normaliseTeam repairs a stored team', () => {
-  assert.deepEqual(normaliseTeam({ name: 5, format: '11', ownerUid: 'u1' }), { name: '5', format: 11, formation: '4-4-2', bench: 5, ownerUid: 'u1' });
+  assert.deepEqual(normaliseTeam({ name: 5, format: '11', ownerUid: 'u1' }), { name: '5', format: 11, formation: '4-4-2', bench: 7, ownerUid: 'u1' });
   assert.deepEqual(normaliseTeam(undefined), { name: '', format: 7, formation: '2-3-1', bench: 5, ownerUid: '' });
   assert.deepEqual(normaliseTeam({ format: 5 }).formation, '1-2-1');
   assert.deepEqual(normaliseTeam({ format: 5 }).bench, 3);

@@ -226,14 +226,15 @@ export function createStore(onChange, opts = {}) {
     return ok ? fid : null;
   }
 
+  // Shows the tap straight away (so quick taps build on each other), then saves it.
   function setAvailability(fixtureId, playerId, value, extra = {}) {
     const path = `${paths.fixtures}/${fixtureId}`;
-    return write(path,
-      () => db.doc(path).update({ availability: { [playerId]: value }, ...extra }),
-      () => {
-        const f = state.fixtures.find((x) => x.id === fixtureId);
-        if (f) Object.assign(f, extra, { availability: { ...(f.availability ?? {}), [playerId]: value } });
-      });
+    if (!state.readOnly) {
+      const f = state.fixtures.find((x) => x.id === fixtureId);
+      if (f) Object.assign(f, extra, { availability: { ...(f.availability ?? {}), [playerId]: value } });
+      emit();
+    }
+    return write(path, () => db.doc(path).update({ availability: { [playerId]: value }, ...extra }), () => {});
   }
 
   function deleteFixture(id) {

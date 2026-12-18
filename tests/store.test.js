@@ -156,7 +156,7 @@ test('team mode reads the team from its own paths', async () => {
   const s = createStore(() => {}, teamOpts(fake));
   await s.started; await tick();
   assert.deepEqual(s.state.players.map((p) => p.name), ['Kai']);
-  assert.deepEqual(s.state.team, { name: 'Rootz FC', format: 11, formation: '4-4-2', bench: 5, ownerUid: 'u1' });
+  assert.deepEqual(s.state.team, { name: 'Rootz FC', format: 11, formation: '4-4-2', bench: 7, ownerUid: 'u1' });
   assert.equal(s.state.teamMissing, false);
 });
 
@@ -227,4 +227,15 @@ test('managers are saved to the private access doc', async () => {
   assert.deepEqual(s.state.access.managers, ['owner@x.com', 'co@x.com']);
   await s.saveAccess({ ownerEmail: 'owner@x.com', managers: ['owner@x.com'] }); await tick();
   assert.deepEqual(fake.docs.get(`${T}/private/access`).managers, ['owner@x.com']);
+});
+
+test('an availability tap shows at once, before the database answers', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  fake.docs.set(`${T}/fixtures/f1`, { date: '2026-12-20', time: '10:00', opponent: 'X', availability: {} });
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  const pending = s.setAvailability('f1', 'p1', 'in');
+  assert.equal(s.state.fixtures[0].availability.p1, 'in');
+  await pending;
 });

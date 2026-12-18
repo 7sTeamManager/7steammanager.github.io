@@ -14,7 +14,7 @@ test('createTeam saves the team, makes the creator its manager and lists it unde
   assert.equal(team.name, 'Rootz FC');
   assert.equal(team.format, 11);
   assert.equal(team.formation, '4-4-2');
-  assert.equal(team.bench, 5);
+  assert.equal(team.bench, 7);
   assert.equal(team.ownerUid, 'u1');
   assert.deepEqual(fake.docs.get(`teams/${r.id}/private/access`), { ownerEmail: 'coach@x.com', managers: ['coach@x.com'] });
   assert.deepEqual(fake.docs.get('users/u1').teams[r.id], { name: 'Rootz FC', format: 11 });

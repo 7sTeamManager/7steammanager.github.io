@@ -1,8 +1,11 @@
 import {
   POSITIONS, escapeHtml as esc, cleanPlayer, cleanResult, nextAvailability,
   availabilitySummary, suggestLineup, nextFixture, splitTeams, teamRecord, playerStats,
+  FORMATS, formationRows, formationFor, addManager, removeManager,
 } from './logic.js';
 import { createStore } from './store.js';
+import { rememberTeam } from './teams.js';
+import { startHome } from './home.js';
 import { FIREBASE_HOSTS } from './firebase-config.js';
 import { connectFirebase } from './firebase-connect.js';
 
@@ -26,29 +29,48 @@ import { connectFirebase } from './firebase-connect.js';
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   // UI-only state (not saved).
-  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null, user: null };
+  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null, user: null, remembered: false };
+  const WORD = { 5: 'five', 7: 'seven', 11: 'eleven' };
   let ready = false;
   let confirmTimer = null;
 
-  // On the GitHub Pages site the data lives in Firebase; on claude.ai in the
-  // artifact database; anywhere else in this browser.
-  const useFirebase = FIREBASE_HOSTS.includes(location.hostname) || new URLSearchParams(location.search).get('backend') === 'firebase';
+  // Where the data lives: Firebase team pages on the GitHub Pages site, the
+  // artifact database on claude.ai, this browser anywhere else.
+  const params = new URLSearchParams(location.search);
+  const useFirebase = FIREBASE_HOSTS.includes(location.hostname) || params.get('backend') === 'firebase';
+  const teamId = (params.get('team') ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
   let fb = null;
   if (useFirebase) {
     try { fb = await connectFirebase(); } catch (e) { console.warn('Firebase did not load', e); }
   }
-  const store = createStore(() => render(), fb ? { getClaude: () => ({ use: async (n) => (n === 'db' ? fb.db : null) }), waitMs: 1 } : {});
+  const home = Boolean(fb) && !teamId;
+  const T = `teams/${teamId}`;
+  const store = home ? null : createStore(() => render(), fb ? {
+    getClaude: () => ({ use: async (n) => (n === 'db' ? fb.db : null) }),
+    waitMs: 1,
+    paths: { players: `${T}/players`, fixtures: `${T}/fixtures`, team: T },
+    privatePaths: { access: `${T}/private/access`, ratings: `${T}/private/ratings` },
+  } : {});
   const S = () => store.state;
   const byId = (id) => S().players.find((p) => p.id === id);
+  const linkTo = (id) => {
+    const u = new URL(location.href);
+    u.hash = '';
+    if (id) u.searchParams.set('team', id); else u.searchParams.delete('team');
+    return u.href;
+  };
 
-  const VIEW_ONLY = 'View only. The coach keeps this page up to date.';
-  if (fb) {
-    $('coach-btn').hidden = false;
-    store.setEditable(false, VIEW_ONLY);
+  if (home) {
+    document.body.classList.add('home');
+    startHome(fb, { linkTo });
+  } else if (fb) {
+    for (const id of ['coach-btn', 'share-btn', 'home-link']) $(id).hidden = false;
+    $('home-link').href = linkTo('');
+    $('missing-home').href = linkTo('');
     fb.onUser((user) => {
       ui.user = user;
-      $('coach-btn').textContent = user ? 'Sign out' : 'Coach sign in';
-      store.setEditable(!!user, user ? '' : VIEW_ONLY);
+      $('coach-btn').textContent = user ? 'Sign out' : 'Manager sign in';
+      store.setUser(user);
     });
   }
 
@@ -66,7 +88,16 @@ import { connectFirebase } from './firebase-connect.js';
   function render() {
     const s = S();
     if (s.mode === 'loading') return;
-    $('team-name').textContent = s.team.name || 'Your 7s side';
+    const missing = Boolean(fb) && s.teamMissing;
+    document.body.classList.toggle('missing', missing);
+    $('view-missing').hidden = !missing;
+    $('team-name').textContent = missing ? 'Team not found' : s.team.name || `Your ${s.team.format}s side`;
+    $('team-sub').textContent = missing ? '' : `${s.team.format}-a-side · ${s.team.formation}`;
+    if (fb && !ui.remembered && store.isManager() && s.team.name) {
+      ui.remembered = true;
+      rememberTeam(fb.db, s.user.uid, teamId, s.team).catch(() => { ui.remembered = false; });
+    }
+    renderManagers(s);
     $('note').textContent = s.note;
     $('note').hidden = !s.note;
     $('sample-note').hidden = ![...s.players, ...s.fixtures].some((x) => x.sample);
@@ -85,7 +116,18 @@ import { connectFirebase } from './firebase-connect.js';
   }
 
   // ---------- match ----------
-  const SPOTS = [[150, 352], [92, 282], [208, 282], [52, 182], [150, 196], [248, 182], [150, 86]];
+  // Pitch spots for a formation: keeper at the bottom, back line next, front line at the top.
+  function spotsFor(formation) {
+    const rows = formationRows(formation);
+    const lines = rows.length - 1;
+    const spots = [];
+    rows.forEach((r, i) => {
+      const y = i === 0 ? 352 : lines === 1 ? 200 : Math.round(292 - ((i - 1) * 206) / (lines - 1));
+      const gap = r.count > 1 ? Math.min(80, 240 / (r.count - 1)) : 0;
+      for (let j = 0; j < r.count; j++) spots.push([Math.round(150 + (j - (r.count - 1) / 2) * gap), y]);
+    });
+    return spots;
+  }
   const PITCH_LINES = `${Array.from({ length: 8 }, (_, i) => (i % 2 ? `<rect x="10" y="${10 + i * 47.5}" width="280" height="47.5" fill="#fff" opacity=".07"/>` : '')).join('')}
     <g fill="none" stroke="#fff" stroke-width="2" opacity=".85">
       <rect x="10" y="10" width="280" height="380" rx="2"/><line x1="10" y1="200" x2="290" y2="200"/>
@@ -93,9 +135,10 @@ import { connectFirebase } from './firebase-connect.js';
       <rect x="122" y="390" width="56" height="6"/><rect x="122" y="4" width="56" height="6"/>
     </g><circle cx="150" cy="200" r="3" fill="#fff"/>`;
 
-  function drawPitch(lineup) {
+  function drawPitch(lineup, team) {
+    const spots = spotsFor(team.formation);
     const slots = lineup.slots.map((slot, i) => {
-      const [x, y] = SPOTS[i];
+      const [x, y] = spots[i] ?? [150, 200];
       const p = slot.id && byId(slot.id);
       const cls = !p ? 'empty' : slot.offPos ? 'off' : 'ok';
       const label = p ? shortName(p.name) : 'Open';
@@ -103,8 +146,11 @@ import { connectFirebase } from './firebase-connect.js';
     }).join('');
     $('pitch').innerHTML = PITCH_LINES + slots;
     const named = lineup.slots.map((sl) => `${sl.pos} ${sl.id ? byId(sl.id)?.name ?? 'open' : 'open'}`).join(', ');
-    $('pitch').setAttribute('aria-label', `Suggested starting seven: ${named}`);
-    $('subs').textContent = lineup.subs.length ? `Subs: ${lineup.subs.map((id) => shortName(byId(id)?.name ?? '')).join(', ')}` : 'No subs yet';
+    $('pitch').setAttribute('aria-label', `Suggested lineup, ${team.formation}: ${named}`);
+    const names = (ids) => ids.map((id) => byId(id)).filter(Boolean).map((p) => shortName(p.name)).join(', ');
+    const subs = names(lineup.subs ?? []);
+    const extra = names(lineup.reserves ?? []);
+    $('subs').textContent = `Bench (${(lineup.subs ?? []).length} of ${team.bench}): ${subs || 'nobody yet'}${extra ? `. Also available: ${extra}` : ''}`;
   }
 
   function fillFixtureForm(fx) {
@@ -130,9 +176,9 @@ import { connectFirebase } from './firebase-connect.js';
          <button id="fx-add" type="button">Add another match</button></div>`
       : s.readOnly
         ? `<p class="kicker">No match coming up</p><p class="opp">Next match to be confirmed</p>
-         <p class="muted">The coach hasn't added the next fixture yet.</p>`
+         <p class="muted">The manager hasn't added the next fixture yet.</p>`
         : `<p class="kicker">No match coming up</p><p class="opp">Add your next match</p>
-         <p class="muted">Then tap who's in and the pitch fills with a starting seven.</p>`;
+         <p class="muted">Then tap who's in and the pitch fills with a starting ${WORD[s.team.format]}.</p>`;
 
     const form = $('fixture-form');
     const wantForm = ui.fixtureForm !== null || !fx;
@@ -141,11 +187,13 @@ import { connectFirebase } from './firebase-connect.js';
     $('fx-cancel').hidden = !fx;
 
     $('avail-box').hidden = !fx || !s.players.length;
-    const sum = availabilitySummary(s.players, av);
+    const sum = availabilitySummary(s.players, av, s.team.format);
     const total = s.players.length || 1;
     $('avail-bar').innerHTML = `<span class="i" style="width:${(sum.in.length / total) * 100}%"></span><span class="m" style="width:${(sum.maybe.length / total) * 100}%"></span>`;
-    const lineup = suggestLineup(s.players, fx ? av : {});
-    const need = sum.short ? `${sum.short} more needed for a full seven` : `Full seven${lineup.subs.length ? ` plus ${plural(lineup.subs.length, 'sub')}` : ''}`;
+    const saved = s.readOnly && fx?.lineup?.slots.length === s.team.format ? fx.lineup : null;
+    const lineup = saved ?? suggestLineup(s.players, fx ? av : {}, formationFor(s.team.format, s.team.formation), s.team.bench);
+    const word = WORD[s.team.format];
+    const need = sum.short ? `${sum.short} more needed for a full ${word}` : `Full ${word}${lineup.subs.length ? ` plus ${lineup.subs.length} on the bench` : ''}`;
     $('headcount').textContent = `${sum.in.length} in · ${sum.maybe.length} maybe · ${sum.out.length} out${sum.unknown.length ? ` · ${sum.unknown.length} not replied` : ''}. ${need}.`;
 
     const list = $('avail-list');
@@ -161,7 +209,7 @@ import { connectFirebase } from './firebase-connect.js';
       btn.querySelector('b').textContent = STATE_LABEL[st] ?? 'Not replied';
       btn.setAttribute('aria-label', `${p.name}, ${STATE_LABEL[st] ?? 'not replied'}. Tap to change.`);
     });
-    drawPitch(lineup);
+    drawPitch(lineup, s.team);
   }
 
   // ---------- squad ----------
@@ -301,6 +349,24 @@ import { connectFirebase } from './firebase-connect.js';
     $('total-b').textContent = `${plural(t.b.length, 'player')}${strength(t.b)}`;
   }
 
+  // ---------- managers (team pages) ----------
+  function renderManagers(s) {
+    const show = Boolean(fb) && store.isManager() && Boolean(s.access);
+    $('managers-box').hidden = !show;
+    if (!show) return;
+    const owner = s.access.ownerEmail;
+    $('managers-list').innerHTML = s.access.managers.map((m) => `<li><span>${esc(m)}${m === s.user.email ? ' (you)' : ''}</span>${m === owner
+      ? '<small class="muted">Created the team</small>'
+      : `<button class="mgr-remove" type="button" data-email="${esc(m)}">Remove</button>`}</li>`).join('');
+  }
+
+  // ---------- team settings ----------
+  function fillFormations(format, current) {
+    const list = FORMATS[format].formations;
+    $('team-formation').innerHTML = list.map((f) => `<option value="${f}">${f}</option>`).join('');
+    $('team-formation').value = list.includes(current) ? current : FORMATS[format].default;
+  }
+
   // ---------- read-only ----------
   function lockIfReadOnly(ro) {
     document.body.classList.toggle('ro', ro);
@@ -318,9 +384,17 @@ import { connectFirebase } from './firebase-connect.js';
   document.addEventListener('click', async (e) => {
     const el = e.target.closest('button, a');
     if (!el) return;
+    if (!store) return;
     const id = el.dataset.id;
     const s = S();
     if (el.matches('nav a')) { showView(el.getAttribute('href').slice(1)); return; }
+    if (el.id === 'share-btn') {
+      const link = linkTo(teamId);
+      $('share-out').hidden = false;
+      $('share-link').value = link;
+      try { await navigator.clipboard.writeText(link); $('share-msg').textContent = 'Link copied. Send it to your players.'; } catch { $('share-msg').textContent = 'Copy this link and send it to your players:'; }
+      return;
+    }
     if (el.id === 'coach-btn' && fb) {
       try {
         if (ui.user) await fb.signOut(); else await fb.signIn();
@@ -334,7 +408,11 @@ import { connectFirebase } from './firebase-connect.js';
     }
     if (el.matches('button.avail')) {
       const fx = nextFixture(s.fixtures, today());
-      if (fx) await store.setAvailability(fx.id, id, nextAvailability(fx.availability?.[id]));
+      if (fx) {
+        const value = nextAvailability(fx.availability?.[id]);
+        const lineup = suggestLineup(s.players, { ...(fx.availability ?? {}), [id]: value }, formationFor(s.team.format, s.team.formation), s.team.bench);
+        await store.setAvailability(fx.id, id, value, { lineup });
+      }
     } else if (el.id === 'fx-result') {
       const fx = nextFixture(s.fixtures, today());
       if (fx) { location.hash = '#results'; showView('results'); openResult(fx.id); }
@@ -384,7 +462,14 @@ import { connectFirebase } from './firebase-connect.js';
     } else if (el.id === 'edit-team') {
       $('team-form').hidden = false;
       $('team-name-input').value = s.team.name;
+      $('team-format').value = String(s.team.format);
+      fillFormations(s.team.format, s.team.formation);
+      $('team-bench').value = String(s.team.bench);
       $('team-name-input').focus();
+    } else if (el.matches('button.mgr-remove')) {
+      const r = removeManager(s.access, el.dataset.email);
+      if (!r.ok) { $('mgr-error').textContent = r.error; return; }
+      await store.saveAccess(r.access);
     } else if (el.id === 'team-cancel') {
       $('team-form').hidden = true;
     } else if (el.id === 'pick-in' || el.id === 'pick-all' || el.id === 'pick-none') {
@@ -403,7 +488,8 @@ import { connectFirebase } from './firebase-connect.js';
   });
 
   document.addEventListener('change', (e) => {
-    if (!e.target.matches('input.pick')) return;
+    if (e.target.id === 'team-format') { fillFormations(Number(e.target.value), $('team-formation').value); return; }
+    if (!store || !e.target.matches('input.pick')) return;
     if (e.target.checked) ui.picks.add(e.target.dataset.id); else ui.picks.delete(e.target.dataset.id);
     $('split').disabled = ui.picks.size < 2;
   });
@@ -434,8 +520,19 @@ import { connectFirebase } from './firebase-connect.js';
 
   $('team-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (await store.saveTeamName($('team-name-input').value)) $('team-form').hidden = true;
+    const ok = await store.saveTeam({
+      name: $('team-name-input').value, format: $('team-format').value, formation: $('team-formation').value, bench: $('team-bench').value,
+    });
+    if (ok) $('team-form').hidden = true;
     render();
+  });
+
+  $('mgr-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const r = addManager(S().access, $('mgr-email').value);
+    if (!r.ok) { $('mgr-error').textContent = r.error; return; }
+    $('mgr-error').textContent = '';
+    if (await store.saveAccess(r.access)) $('mgr-email').value = '';
   });
 
   document.addEventListener('submit', (e) => {

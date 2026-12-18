@@ -40,7 +40,9 @@ label{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--muted)}
 .band .sub{margin:2px 0 0;color:#cfe8d9;font-weight:500}
 .band button{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
 #team-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;max-width:560px}
-#team-form input{flex:1 1 220px;background:#fff;color:#14201a;border-color:#fff}
+#team-form input,#team-form select{flex:1 1 150px;background:#fff;color:#14201a;border-color:#fff}
+#team-form input{flex-basis:220px}
+a.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid rgba(255,255,255,.45);color:#fff;text-decoration:none;font-weight:600}
 #team-form .primary{color:var(--on-accent);border-color:var(--accent);background:var(--accent)}
 nav{display:flex;gap:4px;margin-top:18px;overflow-x:auto}
 nav a{flex:none;color:#fff;text-decoration:none;font-family:var(--head);font-size:21px;font-weight:600;padding:10px 16px 12px;border-bottom:4px solid transparent;opacity:.82}
@@ -50,6 +52,9 @@ nav a[aria-current=page]{border-color:var(--accent);opacity:1}
 #sample-note{border-left:4px solid var(--accent)}
 main{padding-bottom:56px}
 main section{padding-top:20px}
+.home nav,.home #edit-team,.home #share-btn,.home #view-match,.home #view-squad,.home #view-results,.home #view-teams,.home #note,.home #sample-note{display:none!important}
+.missing nav,.missing #edit-team,.missing #share-btn,.missing #view-match,.missing #view-squad,.missing #view-results,.missing #view-teams,.missing #note{display:none!important}
+#share-out{margin:10px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}#share-out input{flex:1 1 260px}
 .ro #player-form,.ro #fixture-form,.ro #edit-team,.ro #fixture-card .row,.ro td .row,.ro .enter-result,.ro .edit-result,.ro #result-panel,.ro .tap-hint,.ro .coach-only{display:none!important}
 </style>
 <header class="band">
@@ -57,15 +62,20 @@ main section{padding-top:20px}
     <div class="top">
       <div>
         <h1 id="team-name">Your 7s side</h1>
-        <p class="sub">7-a-side team manager</p>
+        <p class="sub" id="team-sub">7-a-side team manager</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="coach-btn" type="button" hidden>Coach sign in</button>
-        <button id="edit-team" type="button">Rename team</button>
+        <a id="home-link" class="btn" href="?" hidden>My teams</a>
+        <button id="share-btn" type="button" hidden>Share link</button>
+        <button id="coach-btn" type="button" hidden>Manager sign in</button>
+        <button id="edit-team" type="button">Team settings</button>
       </div>
     </div>
     <form id="team-form" hidden>
       <input id="team-name-input" aria-label="Team name" maxlength="40" placeholder="Team name">
+      <select id="team-format" aria-label="Format"><option value="5">5-a-side</option><option value="7">7-a-side</option><option value="11">11-a-side</option></select>
+      <select id="team-formation" aria-label="Formation"></select>
+      <select id="team-bench" aria-label="Bench size"><option value="0">No bench</option><option value="1">Bench: 1</option><option value="2">Bench: 2</option><option value="3">Bench: 3</option><option value="4">Bench: 4</option><option value="5">Bench: 5</option><option value="6">Bench: 6</option><option value="7">Bench: 7</option><option value="8">Bench: 8</option><option value="9">Bench: 9</option><option value="10">Bench: 10</option><option value="11">Bench: 11</option><option value="12">Bench: 12</option></select>
       <button id="team-save" class="primary" type="submit">Save</button>
       <button id="team-cancel" type="button">Cancel</button>
     </form>
@@ -77,10 +87,49 @@ main section{padding-top:20px}
 
 <div class="wrap">
   <p id="note" role="status">Loading your squad…</p>
+  <p id="share-out" hidden><span id="share-msg"></span><input id="share-link" readonly aria-label="Team link"></p>
   <p id="sample-note" hidden>These are sample players and matches to show how it works. Edit or remove them on the Squad tab and add your own.</p>
 </div>
 
 <main class="wrap">
+
+<style>
+#view-home{max-width:760px}
+#view-home h2{font-size:clamp(30px,6vw,44px);margin-top:8px}
+#view-home .lead{font-size:18px;margin:8px 0 18px}
+#my-teams{list-style:none;padding:0;margin:10px 0 24px;display:grid;gap:8px}
+#my-teams li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px}
+#my-teams a{font-family:var(--head);font-size:22px;font-weight:700;color:var(--ink)}
+#create-form{display:grid;gap:12px;grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:end;padding:16px;border:1.5px solid var(--accent);border-radius:14px}
+#create-form .err,#create-form button{grid-column:1/-1}
+@media(max-width:600px){#create-form{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section id="view-home" aria-label="Home" hidden>
+  <h2>Your team's page</h2>
+  <p class="lead">Squad, who's available, a lineup on the pitch, results and top scorers. For 5, 7 and 11-a-side. Share one link with your players.</p>
+  <div id="home-out">
+    <button id="home-signin" class="primary" type="button">Sign in with Google to start</button>
+    <p class="muted">Players don't need an account. They just open your team's link.</p>
+  </div>
+  <div id="home-in" hidden>
+    <h3>My teams</h3>
+    <ul id="my-teams"></ul>
+    <h3>Create a team</h3>
+    <form id="create-form" style="margin-top:10px">
+      <label>Team name<input id="new-team-name" maxlength="40" autocomplete="off" placeholder="e.g. Rootz FC"></label>
+      <label>Format<select id="new-team-format"><option value="5">5-a-side</option><option value="7" selected>7-a-side</option><option value="11">11-a-side</option></select></label>
+      <p class="err" id="create-error"></p>
+      <button id="create-team" class="primary" type="submit">Create team</button>
+    </form>
+  </div>
+  <p class="err" id="home-error"></p>
+</section>
+
+<section id="view-missing" aria-label="Team not found" hidden>
+  <h2>We couldn't find that team</h2>
+  <p>Check the link, or ask the team's manager to send it again.</p>
+  <p><a id="missing-home" href="?">Go to the home page</a></p>
+</section>
 
 <style>
 .match{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
@@ -156,6 +205,8 @@ td.n{font-variant-numeric:tabular-nums}
 .dots{letter-spacing:2px;color:var(--accent)}
 td .row{margin:0;flex-wrap:nowrap}td .row button{min-height:40px;padding:0 12px}
 button.danger{border-color:var(--loss);color:var(--loss)}
+#managers-list{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:6px}
+#managers-list li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 </style>
 <section id="view-squad" aria-label="Squad" hidden>
   <h2>Squad</h2>
@@ -173,6 +224,13 @@ button.danger{border-color:var(--loss);color:var(--loss)}
     <thead><tr><th>Name</th><th>Position</th><th class="coach-only">Ability</th><th>Apps</th><th>Goals</th><th>Assists</th><th></th></tr></thead>
     <tbody></tbody>
   </table>
+  <div id="managers-box" hidden style="margin-top:28px">
+    <h3>Managers</h3>
+    <p class="muted" style="margin:4px 0 0">Managers can change everything on this page. Only managers see this list. Add someone by the email they sign in to Google with.</p>
+    <ul id="managers-list"></ul>
+    <form id="mgr-form" class="row" novalidate><input id="mgr-email" type="email" autocomplete="off" placeholder="Their Google email" aria-label="New manager's Google email" style="flex:1 1 240px;width:auto"><button id="mgr-add" class="primary" type="submit">Add manager</button></form>
+    <p class="err" id="mgr-error"></p>
+  </div>
 </section>
 
 <style>
