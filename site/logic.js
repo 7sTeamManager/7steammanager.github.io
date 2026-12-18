@@ -180,6 +180,65 @@ export function normaliseFixture(raw) {
     availability,
     result: r?.ok ? r.result : null,
   };
+  const lineup = normaliseLineup(raw?.lineup);
+  if (lineup) out.lineup = lineup;
   if (raw?.sample) out.sample = true;
   return out;
+}
+
+// ---------- Team pages: formats, teams, managers ----------
+
+export const FORMATIONS = { 7: FORMATION, 11: { GK: 1, DEF: 4, MID: 4, FWD: 2 } };
+const toFormat = (v) => (Number(v) === 11 ? 11 : 7);
+export const formationFor = (format) => FORMATIONS[toFormat(format)];
+
+export function cleanTeam(input) {
+  const name = String(input?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!name) return { ok: false, error: 'Enter a team name' };
+  return { ok: true, team: { name, format: toFormat(input?.format) } };
+}
+
+export function normaliseTeam(raw) {
+  return { name: str(raw?.name, 40), format: toFormat(raw?.format), ownerUid: str(raw?.ownerUid, 128) };
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export function cleanEmail(v) {
+  const e = String(v ?? '').trim().toLowerCase();
+  return EMAIL.test(e) && e.length <= 254 ? e : null;
+}
+
+export const MAX_MANAGERS = 10;
+
+export function normaliseAccess(raw) {
+  const ownerEmail = cleanEmail(raw?.ownerEmail);
+  if (!ownerEmail) return null;
+  const list = Array.isArray(raw.managers) ? raw.managers.map(cleanEmail).filter(Boolean) : [];
+  return { ownerEmail, managers: [...new Set([ownerEmail, ...list])] };
+}
+
+export function addManager(access, email) {
+  const e = cleanEmail(email);
+  if (!e) return { ok: false, error: 'Enter a valid email address' };
+  if (access.managers.includes(e)) return { ok: false, error: `${e} is already a manager` };
+  if (access.managers.length >= MAX_MANAGERS) return { ok: false, error: `A team can have up to ${MAX_MANAGERS} managers` };
+  return { ok: true, access: { ...access, managers: [...access.managers, e] } };
+}
+
+export function removeManager(access, email) {
+  const e = cleanEmail(email);
+  if (e === access.ownerEmail) return { ok: false, error: 'The person who created the team stays a manager' };
+  return { ok: true, access: { ...access, managers: access.managers.filter((m) => m !== e) } };
+}
+
+function normaliseLineup(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.slots)) return undefined;
+  return {
+    slots: raw.slots.slice(0, 11).map((s) => ({
+      pos: POSITIONS.includes(s?.pos) ? s.pos : 'MID',
+      id: typeof s?.id === 'string' && s.id ? s.id : null,
+      offPos: typeof s?.id === 'string' && s.id ? Boolean(s.offPos) : false,
+    })),
+    subs: Array.isArray(raw.subs) ? raw.subs.filter((x) => typeof x === 'string') : [],
+  };
 }

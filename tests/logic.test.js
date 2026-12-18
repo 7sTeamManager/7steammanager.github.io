@@ -241,3 +241,74 @@ test('normaliseFixture repairs a malformed stored fixture', () => {
   assert.deepEqual(normaliseFixture({ id: 'f2', date: '2026-12-20', time: '10:00', opponent: 'X', result: { gf: 2, ga: '1', scorers: { a: '2' } } }).result,
     { gf: 2, ga: 1, scorers: { a: 2 }, assists: {} });
 });
+
+// ---------- Team pages: formats, teams, managers, saved lineups ----------
+import {
+  FORMATIONS, formationFor, cleanTeam, normaliseTeam, cleanEmail, addManager, removeManager, normaliseAccess,
+} from '../site/logic.js';
+
+test('formats: 7-a-side is 2-3-1 and 11-a-side is 4-4-2', () => {
+  assert.deepEqual(FORMATIONS[7], { GK: 1, DEF: 2, MID: 3, FWD: 1 });
+  assert.deepEqual(FORMATIONS[11], { GK: 1, DEF: 4, MID: 4, FWD: 2 });
+  assert.deepEqual(formationFor(11), FORMATIONS[11]);
+  assert.deepEqual(formationFor('nonsense'), FORMATIONS[7]);
+});
+
+test('an 11-a-side lineup has eleven spots in shape order', () => {
+  const squad = ['GK', 'DEF', 'DEF', 'DEF', 'DEF', 'MID', 'MID', 'MID', 'MID', 'FWD', 'FWD', 'MID'].map((pos, i) => pl('p' + i, pos, 3));
+  const l = suggestLineup(squad, allIn(squad), formationFor(11));
+  assert.deepEqual(l.slots.map((s) => s.pos), ['GK', 'DEF', 'DEF', 'DEF', 'DEF', 'MID', 'MID', 'MID', 'MID', 'FWD', 'FWD']);
+  assert.ok(l.slots.every((s) => s.id));
+  assert.equal(l.subs.length, 1);
+});
+
+test('cleanTeam needs a name and keeps the format to 7 or 11', () => {
+  assert.deepEqual(cleanTeam({ name: '  Rootz   FC ', format: '11' }), { ok: true, team: { name: 'Rootz FC', format: 11 } });
+  assert.deepEqual(cleanTeam({ name: 'A', format: 5 }).team.format, 7);
+  assert.deepEqual(cleanTeam({ name: ' ', format: 7 }), { ok: false, error: 'Enter a team name' });
+});
+
+test('normaliseTeam repairs a stored team', () => {
+  assert.deepEqual(normaliseTeam({ name: 5, format: '11', ownerUid: 'u1' }), { name: '5', format: 11, ownerUid: 'u1' });
+  assert.deepEqual(normaliseTeam(undefined), { name: '', format: 7, ownerUid: '' });
+});
+
+test('cleanEmail lower-cases a valid address and rejects others', () => {
+  assert.equal(cleanEmail('  Coach@Example.COM '), 'coach@example.com');
+  assert.equal(cleanEmail('not an email'), null);
+  assert.equal(cleanEmail(''), null);
+});
+
+const access = { ownerEmail: 'owner@x.com', managers: ['owner@x.com'] };
+
+test('addManager adds a new email once', () => {
+  assert.deepEqual(addManager(access, 'New@X.com'), { ok: true, access: { ownerEmail: 'owner@x.com', managers: ['owner@x.com', 'new@x.com'] } });
+  assert.match(addManager(access, 'OWNER@x.com').error, /already a manager/);
+  assert.equal(addManager(access, 'nope').error, 'Enter a valid email address');
+});
+
+test('addManager stops at 10 managers', () => {
+  const full = { ownerEmail: 'owner@x.com', managers: ['owner@x.com', ...Array.from({ length: 9 }, (_, i) => `m${i}@x.com`)] };
+  assert.match(addManager(full, 'eleven@x.com').error, /up to 10/);
+});
+
+test('removeManager never removes the team creator', () => {
+  const two = { ownerEmail: 'owner@x.com', managers: ['owner@x.com', 'co@x.com'] };
+  assert.deepEqual(removeManager(two, 'co@x.com'), { ok: true, access: access });
+  assert.match(removeManager(two, 'owner@x.com').error, /created the team/);
+});
+
+test('normaliseAccess keeps the creator and tidies the list', () => {
+  assert.deepEqual(normaliseAccess({ ownerEmail: 'Owner@x.com', managers: ['co@x.com', 'CO@x.com', 7] }),
+    { ownerEmail: 'owner@x.com', managers: ['owner@x.com', 'co@x.com'] });
+  assert.equal(normaliseAccess(null), null);
+});
+
+test('normaliseFixture keeps a valid saved lineup and repairs a bad one', () => {
+  const base = { id: 'f', date: '2026-12-20', time: '10:00', opponent: 'X' };
+  const good = normaliseFixture({ ...base, lineup: { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'] } });
+  assert.deepEqual(good.lineup, { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'] });
+  const bad = normaliseFixture({ ...base, lineup: { slots: [{ pos: 'STRIKER', id: 5 }], subs: 'x' } });
+  assert.deepEqual(bad.lineup, { slots: [{ pos: 'MID', id: null, offPos: false }], subs: [] });
+  assert.equal(normaliseFixture({ ...base, lineup: 'nope' }).lineup, undefined);
+});
