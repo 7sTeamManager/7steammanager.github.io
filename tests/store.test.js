@@ -239,3 +239,17 @@ test('an availability tap shows at once, before the database answers', async () 
   assert.equal(s.state.fixtures[0].availability.p1, 'in');
   await pending;
 });
+
+test('saveTeam can add and remove a badge', async () => {
+  const fake = createFakeDb(); seedTeam(fake);
+  const s = createStore(() => {}, teamOpts(fake));
+  await s.started; await tick();
+  s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  await s.saveTeam({ badge: PNG }); await tick();
+  assert.equal(fake.docs.get(T).badge, PNG);
+  assert.equal(s.state.team.badge, PNG);
+  await s.saveTeam({ badge: '' }); await tick();
+  assert.equal('badge' in fake.docs.get(T), false);
+  assert.equal(fake.docs.get(T).ownerUid, 'u1');
+});

@@ -353,3 +353,28 @@ test('normaliseFixture keeps a valid saved lineup and repairs a bad one', () => 
   assert.deepEqual(bad.lineup, { slots: [{ pos: 'MID', id: null, offPos: false }], subs: [], reserves: [] });
   assert.equal(normaliseFixture({ ...base, lineup: 'nope' }).lineup, undefined);
 });
+
+// ---------- Team badges ----------
+import { validBadge, teamInitials } from '../site/logic.js';
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('validBadge accepts small jpeg, png or webp data and nothing else', () => {
+  assert.equal(validBadge(PNG), true);
+  assert.equal(validBadge('data:image/webp;base64,UklGRg=='), true);
+  assert.equal(validBadge('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(validBadge('https://example.com/a.png'), false);
+  assert.equal(validBadge('data:image/png;base64,' + 'A'.repeat(30000)), false);
+  assert.equal(validBadge(undefined), false);
+});
+
+test('normaliseTeam keeps a valid badge and drops a bad one', () => {
+  assert.equal(normaliseTeam({ name: 'A', badge: PNG }).badge, PNG);
+  assert.equal('badge' in normaliseTeam({ name: 'A', badge: 'javascript:alert(1)' }), false);
+});
+
+test('teamInitials makes a short crest from the name', () => {
+  assert.equal(teamInitials('Rootz FC'), 'RF');
+  assert.equal(teamInitials('arsenal'), 'AR');
+  assert.equal(teamInitials('  north  london  united '), 'NL');
+  assert.equal(teamInitials(''), '');
+});
