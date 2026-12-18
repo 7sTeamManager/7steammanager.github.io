@@ -82,7 +82,11 @@ export function createStore(onChange, opts = {}) {
       }
       state.mode = 'cloud';
     };
-    const lost = () => { state.note = NOTES.lost; emit(); };
+    const lost = () => {
+      if (state.mode === 'loading') state.mode = 'cloud';
+      state.note = NOTES.lost;
+      emit();
+    };
     if (wasLocal) state.note = NOTES.back;
     db.collection('players').onSnapshot((snap) => {
       settle(snap);
@@ -175,7 +179,10 @@ export function createStore(onChange, opts = {}) {
     const claude = await waitFor(getClaude, waitMs);
     if (typeof claude?.use !== 'function') return goLocal(NOTES.local);
     timer = setTimeout(() => {
-      if (db) { state.note = NOTES.stale; emit(); } else goLocal(NOTES.slow);
+      if (!db) return goLocal(NOTES.slow);
+      if (state.mode === 'loading') state.mode = 'cloud';
+      state.note = NOTES.stale;
+      emit();
     }, timeoutMs);
     let d = null;
     try { d = await claude.use('db'); } catch { d = null; }
@@ -187,6 +194,13 @@ export function createStore(onChange, opts = {}) {
     connect(d);
   }
 
+  // Turn editing on or off from outside (e.g. after a sign-in), with a note to show.
+  function setEditable(on, note = '') {
+    state.readOnly = !on;
+    state.note = note;
+    emit();
+  }
+
   const started = start();
-  return { state, started, savePlayer, deletePlayer, saveFixture, setAvailability, deleteFixture, saveTeamName };
+  return { state, started, savePlayer, deletePlayer, saveFixture, setAvailability, deleteFixture, saveTeamName, setEditable };
 }

@@ -50,6 +50,7 @@ nav a[aria-current=page]{border-color:var(--accent);opacity:1}
 #sample-note{border-left:4px solid var(--accent)}
 main{padding-bottom:56px}
 main section{padding-top:20px}
+.ro #player-form,.ro #fixture-form,.ro #edit-team,.ro #fixture-card .row,.ro td .row,.ro .enter-result,.ro .edit-result,.ro #result-panel,.ro .tap-hint,.ro .coach-only{display:none!important}
 </style>
 <header class="band">
   <div class="wrap">
@@ -58,7 +59,10 @@ main section{padding-top:20px}
         <h1 id="team-name">Your 7s side</h1>
         <p class="sub">7-a-side team manager</p>
       </div>
-      <button id="edit-team" type="button">Rename team</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="coach-btn" type="button" hidden>Coach sign in</button>
+        <button id="edit-team" type="button">Rename team</button>
+      </div>
     </div>
     <form id="team-form" hidden>
       <input id="team-name-input" aria-label="Team name" maxlength="40" placeholder="Team name">
@@ -129,7 +133,7 @@ button.avail[data-state=out] span{text-decoration:line-through;color:var(--muted
       </form>
       <div class="count" id="avail-box">
         <h3>Who's playing?</h3>
-        <p class="muted" style="margin:2px 0 0">Tap a name to switch between in, maybe and out.</p>
+        <p class="muted tap-hint" style="margin:2px 0 0">Tap a name to switch between in, maybe and out.</p>
         <div class="bar3" id="avail-bar"></div>
         <p id="headcount" role="status"></p>
         <div id="avail-list"></div>
@@ -164,9 +168,9 @@ button.danger{border-color:var(--loss);color:var(--loss)}
     <div class="row"><button id="pl-save" class="primary" type="submit">Add player</button><button id="pl-cancel" type="button" hidden>Cancel</button></div>
   </form>
   <p id="pos-counts"></p>
-  <p class="muted" style="margin:0 0 8px;font-size:14px">Ability is only used to pick the lineup and split even teams. Nobody else sees it unless you share the page.</p>
+  <p class="muted coach-only" style="margin:0 0 8px;font-size:14px">Ability is only used to pick the lineup and split even teams. Visitors in view-only mode don't see it.</p>
   <table id="squad-table" class="stack">
-    <thead><tr><th>Name</th><th>Position</th><th>Ability</th><th>Apps</th><th>Goals</th><th>Assists</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Position</th><th class="coach-only">Ability</th><th>Apps</th><th>Goals</th><th>Assists</th><th></th></tr></thead>
     <tbody></tbody>
   </table>
 </section>

@@ -111,3 +111,27 @@ test('malformed records from the database are repaired before the page sees them
   assert.equal(s.state.fixtures[0].date, '');
   assert.equal(s.state.fixtures[0].result, null);
 });
+
+test('setEditable switches editing on and off', async () => {
+  const fake = createFakeDb();
+  const s = createStore(() => {}, { ...cloud(fake), storage: memoryStorage() });
+  await s.started; await tick();
+  s.setEditable(false, 'View only.');
+  assert.equal(s.state.readOnly, true);
+  assert.equal(s.state.note, 'View only.');
+  assert.equal(await s.savePlayer(null, { name: 'A', pos: 'MID', rating: 3 }), null);
+  s.setEditable(true, '');
+  assert.equal(s.state.readOnly, false);
+  assert.ok(await s.savePlayer(null, { name: 'A', pos: 'MID', rating: 3 }));
+});
+
+test('a database that refuses reads still shows the page, with a note', async () => {
+  const fake = createFakeDb();
+  fake.ctl.failListen = { code: 'invalid_argument', message: 'rules deny reads' };
+  let renders = 0;
+  const s = createStore(() => renders++, { ...cloud(fake), storage: memoryStorage() });
+  await s.started; await tick();
+  assert.notEqual(s.state.mode, 'loading');
+  assert.match(s.state.note, /connection/i);
+  assert.deepEqual(s.state.players, []);
+});

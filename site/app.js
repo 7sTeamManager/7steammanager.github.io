@@ -3,6 +3,8 @@ import {
   availabilitySummary, suggestLineup, nextFixture, splitTeams, teamRecord, playerStats,
 } from './logic.js';
 import { createStore } from './store.js';
+import { FIREBASE_HOSTS } from './firebase-config.js';
+import { connectFirebase } from './firebase-connect.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -24,13 +26,31 @@ import { createStore } from './store.js';
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   // UI-only state (not saved).
-  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null };
+  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null, user: null };
   let ready = false;
   let confirmTimer = null;
 
-  const store = createStore(() => render());
+  // On the GitHub Pages site the data lives in Firebase; on claude.ai in the
+  // artifact database; anywhere else in this browser.
+  const useFirebase = FIREBASE_HOSTS.includes(location.hostname) || new URLSearchParams(location.search).get('backend') === 'firebase';
+  let fb = null;
+  if (useFirebase) {
+    try { fb = await connectFirebase(); } catch (e) { console.warn('Firebase did not load', e); }
+  }
+  const store = createStore(() => render(), fb ? { getClaude: () => ({ use: async (n) => (n === 'db' ? fb.db : null) }), waitMs: 1 } : {});
   const S = () => store.state;
   const byId = (id) => S().players.find((p) => p.id === id);
+
+  const VIEW_ONLY = 'View only. The coach keeps this page up to date.';
+  if (fb) {
+    $('coach-btn').hidden = false;
+    store.setEditable(false, VIEW_ONLY);
+    fb.onUser((user) => {
+      ui.user = user;
+      $('coach-btn').textContent = user ? 'Sign out' : 'Coach sign in';
+      store.setEditable(!!user, user ? '' : VIEW_ONLY);
+    });
+  }
 
   // ---------- views ----------
   function showView(name) {
@@ -108,7 +128,10 @@ import { createStore } from './store.js';
          <button id="fx-edit" type="button">Edit</button>
          <button id="fx-delete" class="${confirmFx ? 'danger' : ''}" type="button">${confirmFx ? 'Sure? Tap again' : 'Remove'}</button>
          <button id="fx-add" type="button">Add another match</button></div>`
-      : `<p class="kicker">No match coming up</p><p class="opp">Add your next match</p>
+      : s.readOnly
+        ? `<p class="kicker">No match coming up</p><p class="opp">Next match to be confirmed</p>
+         <p class="muted">The coach hasn't added the next fixture yet.</p>`
+        : `<p class="kicker">No match coming up</p><p class="opp">Add your next match</p>
          <p class="muted">Then tap who's in and the pitch fills with a starting seven.</p>`;
 
     const form = $('fixture-form');
@@ -150,7 +173,7 @@ import { createStore } from './store.js';
         const st = stats.get(p.id);
         const sure = ui.confirm === `pl:${p.id}`;
         return `<tr data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b></td><td><span class="tag">${p.pos}</span></td>
-          <td><span class="dots" role="img" aria-label="Ability ${p.rating} of 5">${'●'.repeat(p.rating)}${'○'.repeat(5 - p.rating)}</span></td>
+          <td class="coach-only"><span class="dots" role="img" aria-label="Ability ${p.rating} of 5">${'●'.repeat(p.rating)}${'○'.repeat(5 - p.rating)}</span></td>
           <td class="n">${st.apps}</td><td class="n">${st.goals}</td><td class="n">${st.assists}</td>
           <td><div class="row"><button class="edit" type="button" data-id="${esc(p.id)}">Edit</button>
           <button class="remove${sure ? ' danger' : ''}" type="button" data-id="${esc(p.id)}">${sure ? 'Sure?' : 'Remove'}</button></div></td></tr>`;
@@ -269,18 +292,19 @@ import { createStore } from './store.js';
     if (!t) return;
     t.a = t.a.filter((id) => known.has(id));
     t.b = t.b.filter((id) => known.has(id));
-    const side = (ids) => ids.map((id) => byId(id)).map((p) => `<button class="move" type="button" data-id="${esc(p.id)}"><span>${esc(p.name)}</span><small>${p.pos} · ${p.rating}</small></button>`).join('');
+    const side = (ids) => ids.map((id) => byId(id)).map((p) => `<button class="move" type="button" data-id="${esc(p.id)}"><span>${esc(p.name)}</span><small>${p.pos}${s.readOnly ? '' : ` · ${p.rating}`}</small></button>`).join('');
     const total = (ids) => ids.reduce((n, id) => n + (byId(id)?.rating ?? 0), 0);
     $('team-a').innerHTML = side(t.a);
     $('team-b').innerHTML = side(t.b);
-    $('total-a').textContent = `${plural(t.a.length, 'player')} · strength ${total(t.a)}`;
-    $('total-b').textContent = `${plural(t.b.length, 'player')} · strength ${total(t.b)}`;
+    const strength = (ids) => (s.readOnly ? '' : ` · strength ${total(ids)}`);
+    $('total-a').textContent = `${plural(t.a.length, 'player')}${strength(t.a)}`;
+    $('total-b').textContent = `${plural(t.b.length, 'player')}${strength(t.b)}`;
   }
 
   // ---------- read-only ----------
   function lockIfReadOnly(ro) {
-    if (!ro) return;
-    for (const el of document.querySelectorAll('#player-form *, #fixture-form *, #team-form *, #edit-team, button.avail, button.edit, button.remove, #fx-result, #fx-edit, #fx-delete, #fx-add, .enter-result, .edit-result')) el.disabled = true;
+    document.body.classList.toggle('ro', ro);
+    for (const el of document.querySelectorAll('#player-form *, #fixture-form *, #team-form *, #edit-team, button.avail, button.edit, button.remove, #fx-result, #fx-edit, #fx-delete, #fx-add, .enter-result, .edit-result')) el.disabled = ro;
   }
 
   function armConfirm(key) {
@@ -297,6 +321,17 @@ import { createStore } from './store.js';
     const id = el.dataset.id;
     const s = S();
     if (el.matches('nav a')) { showView(el.getAttribute('href').slice(1)); return; }
+    if (el.id === 'coach-btn' && fb) {
+      try {
+        if (ui.user) await fb.signOut(); else await fb.signIn();
+      } catch (err) {
+        if (!/popup-closed|cancelled-popup/.test(err?.code ?? '')) {
+          $('note').hidden = false;
+          $('note').textContent = 'Sign-in didn’t work. If a pop-up was blocked, allow pop-ups for this site and try again.';
+        }
+      }
+      return;
+    }
     if (el.matches('button.avail')) {
       const fx = nextFixture(s.fixtures, today());
       if (fx) await store.setAvailability(fx.id, id, nextAvailability(fx.availability?.[id]));

@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// Everyone can read the squad, fixtures and team name.
+// Only the coach, signed in with Google, can change them.
+// Before pasting into the Firebase console, replace COACH_EMAIL with the coach's
+// Google address. Keep the real address out of this public repo.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isCoach() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == "COACH_EMAIL".lower();
+    }
+
+    match /{collection}/{id} {
+      allow read: if collection in ['players', 'fixtures', 'settings'];
+      allow write: if isCoach() && collection in ['players', 'fixtures', 'settings'];
+    }
+  }
+}

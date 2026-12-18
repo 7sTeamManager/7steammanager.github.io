@@ -1,0 +1,17 @@
+// Firebase web settings for the GitHub Pages site. These are public by design
+// (every Firebase website ships them); the database rules in firestore.rules
+// decide who may read and write.
+export const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyBLs691AlQeVMXX0m0jNd-s3lldfRdc1Oo',
+  authDomain: 'fir-team-manager.firebaseapp.com',
+  projectId: 'fir-team-manager',
+  storageBucket: 'fir-team-manager.firebasestorage.app',
+  messagingSenderId: '275567892179',
+  appId: '1:275567892179:web:a7f77400a858a4de842626',
+};
+
+// Sites that use Firebase. Anywhere else the page uses the claude.ai artifact
+// database or, failing that, this browser's storage.
+export const FIREBASE_HOSTS = ['agzzgaara.github.io'];
+
+export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
