@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7s team manager</title>
+<meta name="claude:search" content="A team manager for a 7-a-side football side. Keep a squad list, tap each player in, maybe or out for the next match, see a suggested starting seven drawn on a pitch, log scores with scorers and assists, and split players into two even teams for training. Pitch-green design with an orange bib accent, like a sports club squad app or a five/seven-a-side team tracker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b130f);--ink:light-dark(#14201a,#e8efe9);--muted:light-dark(#566760,#9fb2a7);--line:light-dark(#dfe6e1,#23332b);--panel:light-dark(#f2f6f3,#121d17);--pitch:light-dark(#0d6a3d,#0a4a2b);--grass:#138049;--accent:#ff6b1a;--on-accent:#1b0b02;--in:light-dark(#137a43,#3fc27a);--maybe:light-dark(#a87400,#f2b632);--loss:light-dark(#c3352b,#ff7b6e);--head:'Barlow Condensed',Impact,'Arial Narrow',sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:var(--head);line-height:1.05;margin:0;font-weight:700}
+h2{font-size:30px}h3{font-size:22px}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);cursor:pointer;font-weight:600}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.5;cursor:not-allowed}
+input,select{min-height:44px;font-size:16px;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);width:100%}
+label{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--muted)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.muted{color:var(--muted)}.err{color:var(--loss);font-weight:600;min-height:1.5em;margin:6px 0 0}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--muted);font-size:13px}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.band{background:var(--pitch);color:#fff}
+.band .wrap{padding-top:22px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.band h1{font-size:clamp(34px,7vw,52px);letter-spacing:.3px}
+.band .sub{margin:2px 0 0;color:#cfe8d9;font-weight:500}
+.band button{background:transparent;border-color:rgba(255,255,255,.45);color:#fff}
+#team-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;max-width:560px}
+#team-form input{flex:1 1 220px;background:#fff;color:#14201a;border-color:#fff}
+#team-form .primary{color:var(--on-accent);border-color:var(--accent);background:var(--accent)}
+nav{display:flex;gap:4px;margin-top:18px;overflow-x:auto}
+nav a{flex:none;color:#fff;text-decoration:none;font-family:var(--head);font-size:21px;font-weight:600;padding:10px 16px 12px;border-bottom:4px solid transparent;opacity:.82}
+nav a[aria-current=page]{border-color:var(--accent);opacity:1}
+@media(max-width:600px){nav{gap:0;margin-top:12px}nav a{font-size:19px;padding:10px 11px 12px}.band h1{font-size:34px}}
+#note,#sample-note{margin:14px auto 0;padding:10px 14px;border-radius:10px;background:var(--panel);font-size:15px}
+#sample-note{border-left:4px solid var(--accent)}
+main{padding-bottom:56px}
+main section{padding-top:20px}
+</style>
+<header class="band">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1 id="team-name">Your 7s side</h1>
+        <p class="sub">7-a-side team manager</p>
+      </div>
+      <button id="edit-team" type="button">Rename team</button>
+    </div>
+    <form id="team-form" hidden>
+      <input id="team-name-input" aria-label="Team name" maxlength="40" placeholder="Team name">
+      <button id="team-save" class="primary" type="submit">Save</button>
+      <button id="team-cancel" type="button">Cancel</button>
+    </form>
+    <nav aria-label="Sections">
+      <a href="#match">Match</a><a href="#squad">Squad</a><a href="#results">Results</a><a href="#teams">Teams</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap">
+  <p id="note" role="status">Loading your squad…</p>
+  <p id="sample-note" hidden>These are sample players and matches to show how it works. Edit or remove them on the Squad tab and add your own.</p>
+</div>
+
+<main class="wrap">
+
+<style>
+.match{display:grid;gap:28px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:860px){.match{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+.pitch-box{background:var(--grass);border-radius:16px;padding:14px;color:#fff}
+#pitch{display:block;width:100%;max-width:420px;max-height:62vh;margin:0 auto}
+#pitch .lbl{font:700 12px Barlow,sans-serif;fill:#fff;paint-order:stroke;stroke:#063d22;stroke-width:3px;text-anchor:middle}
+#pitch .pos{font:700 11px Barlow,sans-serif;text-anchor:middle;fill:#0d5a33}
+#pitch .slot.off circle{fill:var(--accent)}#pitch .slot.off .pos{fill:var(--on-accent)}
+#pitch .slot.empty circle{fill:none;stroke:#fff;stroke-dasharray:4 3;stroke-width:2}#pitch .slot.empty .pos{fill:#fff}
+.legend{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;font-size:13px;margin:10px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;background:#fff}
+.legend i.o{background:var(--accent)}
+#subs{margin:10px 0 0;text-align:center;font-size:15px}
+#fixture-card .opp{font-family:var(--head);font-size:clamp(32px,5vw,44px);font-weight:700;line-height:1.05;margin:4px 0}
+#fixture-card .when{font-size:17px;font-weight:600}
+.kicker{font-size:14px;font-weight:600;color:var(--muted)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+#fixture-form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));padding:16px;border:1.5px solid var(--line);border-radius:14px;margin-top:14px}
+#fixture-form .full{grid-column:1/-1}
+.count{margin-top:22px}
+.bar3{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:8px 0}
+.bar3 span{display:block}.bar3 .i{background:var(--in)}.bar3 .m{background:var(--maybe)}
+#headcount{font-weight:600}
+#avail-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:8px;margin-top:12px}
+button.avail{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;padding:8px 12px;font-weight:500}
+button.avail b{font-weight:700;font-size:14px;flex:none}
+button.avail small{color:var(--muted);font-size:13px;margin-left:4px}
+button.avail[data-state=in]{border-color:var(--in);background:color-mix(in srgb,var(--in) 14%,var(--bg))}button.avail[data-state=in] b{color:var(--in)}
+button.avail[data-state=maybe]{border-color:var(--maybe);border-style:dashed}button.avail[data-state=maybe] b{color:var(--maybe)}
+button.avail[data-state=out] span{text-decoration:line-through;color:var(--muted)}button.avail[data-state=out] b{color:var(--muted)}
+</style>
+<section id="view-match" aria-label="Next match">
+  <div class="match">
+    <div class="pitch-box">
+      <svg id="pitch" viewBox="0 0 300 400" role="img" aria-label="Suggested starting seven"></svg>
+      <p class="legend"><span><i></i>In position</span><span><i class="o"></i>Covering another position</span></p>
+      <p id="subs"></p>
+    </div>
+    <div>
+      <div id="fixture-card"></div>
+      <form id="fixture-form" hidden>
+        <input type="hidden" id="fx-id">
+        <label class="full">Opponent<input id="fx-opponent" required maxlength="50" placeholder="Who are you playing?"></label>
+        <label>Date<input id="fx-date" type="date" required></label>
+        <label>Kick-off<input id="fx-time" type="time"></label>
+        <label class="full">Venue<input id="fx-venue" maxlength="50" value="Trent Park"></label>
+        <p class="err full" id="fx-error"></p>
+        <div class="row full" style="margin:0"><button id="fx-save" class="primary" type="submit">Save match</button><button id="fx-cancel" type="button">Cancel</button></div>
+      </form>
+      <div class="count" id="avail-box">
+        <h3>Who's playing?</h3>
+        <p class="muted" style="margin:2px 0 0">Tap a name to switch between in, maybe and out.</p>
+        <div class="bar3" id="avail-bar"></div>
+        <p id="headcount" role="status"></p>
+        <div id="avail-list"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+#player-form{display:grid;gap:12px;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));align-items:end;padding:16px;border:1.5px solid var(--line);border-radius:14px;margin-top:14px}
+@media(max-width:600px){#player-form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#player-form .name{grid-column:1/-1}}
+#player-form .row{grid-column:1/-1;margin:0}
+#player-form .err{grid-column:1/-1;margin:0}
+#pos-counts{margin:18px 0 6px;font-weight:600}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:14px;color:var(--muted);font-weight:600;padding:8px;border-bottom:2px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.n{font-variant-numeric:tabular-nums}
+.tag{display:inline-block;min-width:44px;text-align:center;font-weight:700;font-size:13px;padding:2px 8px;border-radius:6px;background:var(--panel)}
+.dots{letter-spacing:2px;color:var(--accent)}
+td .row{margin:0;flex-wrap:nowrap}td .row button{min-height:40px;padding:0 12px}
+button.danger{border-color:var(--loss);color:var(--loss)}
+</style>
+<section id="view-squad" aria-label="Squad" hidden>
+  <h2>Squad</h2>
+  <form id="player-form">
+    <input type="hidden" id="pl-id">
+    <label class="name">Name<input id="pl-name" maxlength="40" autocomplete="off" placeholder="Player name"></label>
+    <label>Position<select id="pl-pos"><option value="GK">Goalkeeper</option><option value="DEF">Defender</option><option value="MID" selected>Midfielder</option><option value="FWD">Forward</option></select></label>
+    <label>Ability<select id="pl-rating"><option value="1">1 · learning</option><option value="2">2</option><option value="3" selected>3 · solid</option><option value="4">4</option><option value="5">5 · top player</option></select></label>
+    <p class="err" id="pl-error"></p>
+    <div class="row"><button id="pl-save" class="primary" type="submit">Add player</button><button id="pl-cancel" type="button" hidden>Cancel</button></div>
+  </form>
+  <p id="pos-counts"></p>
+  <p class="muted" style="margin:0 0 8px;font-size:14px">Ability is only used to pick the lineup and split even teams. Nobody else sees it unless you share the page.</p>
+  <table id="squad-table" class="stack">
+    <thead><tr><th>Name</th><th>Position</th><th>Ability</th><th>Apps</th><th>Goals</th><th>Assists</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<style>
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-top:14px}
+.fig{background:var(--panel);border-radius:12px;padding:12px 14px}
+.fig b{display:block;font-family:var(--head);font-size:40px;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:600px){.figs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fig.key{grid-column:1/-1;order:-1}.fig b{font-size:34px}}
+.fig span{font-size:14px;color:var(--muted);font-weight:600}
+.fig.key{background:var(--pitch);color:#fff}.fig.key span{color:#cfe8d9}
+#form{display:flex;gap:6px;margin:12px 0 0;align-items:center;flex-wrap:wrap}
+.chip{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:8px;font-weight:700;color:light-dark(#fff,#06140c);background:var(--muted)}
+.chip.W{background:var(--in)}.chip.L{background:var(--loss)}
+.cols{display:grid;gap:28px;margin-top:26px}
+@media(min-width:860px){.cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.bar{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 2.2em;gap:10px;align-items:center;margin:8px 0}
+.bar .track{height:22px;background:var(--panel);border-radius:6px;overflow:hidden}
+.bar .fill{height:100%;background:var(--accent)}
+.bar .num{font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.bar small{display:block;color:var(--muted);font-size:13px}
+.res{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.res .score{font-family:var(--head);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.res .meta{grid-column:2/-1;font-size:14px;color:var(--muted)}
+.wait{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1.5px dashed var(--accent);border-radius:12px;margin-top:10px}
+#result-form{padding:16px;border:1.5px solid var(--accent);border-radius:14px;margin-top:14px}
+.score-in{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.score-in label{width:110px}
+.score-in input{font-family:var(--head);font-size:28px;text-align:center}
+#rs-players{margin-top:14px}
+#rs-players td input{width:76px;text-align:center}
+</style>
+<section id="view-results" aria-label="Results" hidden>
+  <h2>Season so far</h2>
+  <div class="figs">
+    <div class="fig"><b id="record-played">0</b><span>Played</span></div>
+    <div class="fig"><b id="record-wdl">0-0-0</b><span>Won, drawn, lost</span></div>
+    <div class="fig"><b id="record-goals">0–0</b><span>Goals for and against</span></div>
+    <div class="fig"><b id="record-gd">0</b><span>Goal difference</span></div>
+    <div class="fig key"><b id="record-points">0</b><span>Points</span></div>
+  </div>
+  <div id="form" aria-label="Last five results"></div>
+  <div id="awaiting"></div>
+  <div id="result-panel"></div>
+  <div class="cols">
+    <div><h3>Top scorers</h3><div id="scorers"></div></div>
+    <div><h3>Results</h3><div id="results-list"></div></div>
+  </div>
+</section>
+
+<style>
+.pickers{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+#teams-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr));gap:8px;margin-top:12px}
+#teams-pick label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;border:1.5px solid var(--line);border-radius:10px;color:var(--ink);font-weight:500;font-size:16px;cursor:pointer}
+#teams-pick input{width:20px;height:20px;min-height:0;accent-color:var(--accent);flex:none}
+.sides{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:20px}
+.side{border-radius:14px;padding:14px;background:var(--panel)}
+.side.bibs{background:color-mix(in srgb,var(--accent) 22%,var(--bg))}
+.side h3{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;align-items:baseline}
+.side h3 small{font:600 14px Barlow,sans-serif;color:var(--muted)}
+.side .move{display:flex;width:100%;justify-content:space-between;gap:6px;margin-top:8px;text-align:left;font-weight:500;padding:6px 10px}
+.side .move small{color:var(--muted);flex:none}
+</style>
+<section id="view-teams" aria-label="Training teams" hidden>
+  <h2>Even teams for training</h2>
+  <p class="muted" style="margin:4px 0 0">Tick who turned up, then split. Keepers go on opposite sides. Tap a name to move them across.</p>
+  <div class="pickers">
+    <button id="pick-in" type="button">Who's in for the next match</button>
+    <button id="pick-all" type="button">Everyone</button>
+    <button id="pick-none" type="button">Clear</button>
+  </div>
+  <div id="teams-pick"></div>
+  <div class="row"><button id="split" class="primary" type="button">Split into two teams</button></div>
+  <div class="sides" id="sides" hidden>
+    <div class="side bibs"><h3>Bibs <small id="total-a"></small></h3><div id="team-a"></div></div>
+    <div class="side"><h3>No bibs <small id="total-b"></small></h3><div id="team-b"></div></div>
+  </div>
+</section>
+
+</main>
+
+<script type="module" src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
