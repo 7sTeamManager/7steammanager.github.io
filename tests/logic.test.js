@@ -244,14 +244,48 @@ test('normaliseFixture repairs a malformed stored fixture', () => {
 
 // ---------- Team pages: formats, teams, managers, saved lineups ----------
 import {
-  FORMATIONS, formationFor, cleanTeam, normaliseTeam, cleanEmail, addManager, removeManager, normaliseAccess,
+  FORMATS, formationRows, formationCounts, formationFor, cleanTeam, normaliseTeam, cleanEmail, addManager, removeManager, normaliseAccess,
 } from '../site/logic.js';
 
-test('formats: 7-a-side is 2-3-1 and 11-a-side is 4-4-2', () => {
-  assert.deepEqual(FORMATIONS[7], { GK: 1, DEF: 2, MID: 3, FWD: 1 });
-  assert.deepEqual(FORMATIONS[11], { GK: 1, DEF: 4, MID: 4, FWD: 2 });
-  assert.deepEqual(formationFor(11), FORMATIONS[11]);
-  assert.deepEqual(formationFor('nonsense'), FORMATIONS[7]);
+test('each format has its formations, a default and a bench size', () => {
+  assert.deepEqual(FORMATS[5].formations, ['1-2-1', '2-2', '2-1-1', '1-1-2', '3-1']);
+  assert.deepEqual([FORMATS[5].default, FORMATS[5].bench], ['1-2-1', 3]);
+  assert.deepEqual(FORMATS[7].formations, ['2-3-1', '3-2-1', '3-1-2', '2-1-2-1', '2-2-2', '1-3-2']);
+  assert.deepEqual([FORMATS[7].default, FORMATS[7].bench], ['2-3-1', 5]);
+  assert.deepEqual(FORMATS[11].formations, ['4-4-2', '4-3-3', '4-2-3-1', '4-5-1', '4-1-4-1', '4-4-1-1', '4-3-2-1', '4-1-2-1-2', '3-5-2', '3-4-3', '3-4-1-2', '5-3-2', '5-4-1']);
+  assert.deepEqual([FORMATS[11].default, FORMATS[11].bench], ['4-4-2', 5]);
+});
+
+test('every formation fields the right number of outfield players', () => {
+  for (const [size, f] of Object.entries(FORMATS)) {
+    for (const name of f.formations) {
+      const c = formationCounts(name);
+      assert.equal(c.GK + c.DEF + c.MID + c.FWD, Number(size), `${size}-a-side ${name}`);
+    }
+  }
+});
+
+test('formationRows: back line defends, front line attacks, lines between are midfield', () => {
+  assert.deepEqual(formationRows('4-2-3-1'), [
+    { pos: 'GK', count: 1 }, { pos: 'DEF', count: 4 }, { pos: 'MID', count: 2 }, { pos: 'MID', count: 3 }, { pos: 'FWD', count: 1 }]);
+  assert.deepEqual(formationRows('2-2'), [{ pos: 'GK', count: 1 }, { pos: 'DEF', count: 2 }, { pos: 'FWD', count: 2 }]);
+  assert.deepEqual(formationCounts('3-5-2'), { GK: 1, DEF: 3, MID: 5, FWD: 2 });
+});
+
+test('formationFor falls back to the format default for a formation that does not fit', () => {
+  assert.deepEqual(formationFor(11, '3-5-2'), { GK: 1, DEF: 3, MID: 5, FWD: 2 });
+  assert.deepEqual(formationFor(7, '4-4-2'), { GK: 1, DEF: 2, MID: 3, FWD: 1 });
+  assert.deepEqual(formationFor(11), { GK: 1, DEF: 4, MID: 4, FWD: 2 });
+  assert.deepEqual(formationFor(5), { GK: 1, DEF: 1, MID: 2, FWD: 1 });
+});
+
+test('the bench takes the next best players, the rest are reserves', () => {
+  const squad = Array.from({ length: 10 }, (_, i) => pl('p' + i, i === 0 ? 'GK' : 'MID', 10 - i));
+  const l = suggestLineup(squad, allIn(squad), formationFor(7), 2);
+  assert.equal(l.slots.length, 7);
+  assert.deepEqual(l.subs, ['p7', 'p8']);
+  assert.deepEqual(l.reserves, ['p9']);
+  assert.deepEqual(suggestLineup(squad, allIn(squad), formationFor(7)).reserves, []);
 });
 
 test('an 11-a-side lineup has eleven spots in shape order', () => {
@@ -264,13 +298,20 @@ test('an 11-a-side lineup has eleven spots in shape order', () => {
 
 test('cleanTeam needs a name and keeps the format to 7 or 11', () => {
   assert.deepEqual(cleanTeam({ name: '  Rootz   FC ', format: '11' }), { ok: true, team: { name: 'Rootz FC', format: 11 } });
-  assert.deepEqual(cleanTeam({ name: 'A', format: 5 }).team.format, 7);
+  assert.deepEqual(cleanTeam({ name: 'A', format: 9 }).team.format, 7);
+  assert.deepEqual(cleanTeam({ name: 'A', format: '5' }).team.format, 5);
   assert.deepEqual(cleanTeam({ name: ' ', format: 7 }), { ok: false, error: 'Enter a team name' });
 });
 
 test('normaliseTeam repairs a stored team', () => {
-  assert.deepEqual(normaliseTeam({ name: 5, format: '11', ownerUid: 'u1' }), { name: '5', format: 11, ownerUid: 'u1' });
-  assert.deepEqual(normaliseTeam(undefined), { name: '', format: 7, ownerUid: '' });
+  assert.deepEqual(normaliseTeam({ name: 5, format: '11', ownerUid: 'u1' }), { name: '5', format: 11, formation: '4-4-2', bench: 5, ownerUid: 'u1' });
+  assert.deepEqual(normaliseTeam(undefined), { name: '', format: 7, formation: '2-3-1', bench: 5, ownerUid: '' });
+  assert.deepEqual(normaliseTeam({ format: 5 }).formation, '1-2-1');
+  assert.deepEqual(normaliseTeam({ format: 5 }).bench, 3);
+  assert.deepEqual(normaliseTeam({ format: 11, formation: '3-5-2', bench: '7' }).formation, '3-5-2');
+  assert.deepEqual(normaliseTeam({ format: 11, formation: '3-5-2', bench: '7' }).bench, 7);
+  assert.deepEqual(normaliseTeam({ format: 7, formation: '4-4-2' }).formation, '2-3-1');
+  assert.deepEqual(normaliseTeam({ format: 7, bench: 99 }).bench, 12);
 });
 
 test('cleanEmail lower-cases a valid address and rejects others', () => {
@@ -306,9 +347,9 @@ test('normaliseAccess keeps the creator and tidies the list', () => {
 
 test('normaliseFixture keeps a valid saved lineup and repairs a bad one', () => {
   const base = { id: 'f', date: '2026-12-20', time: '10:00', opponent: 'X' };
-  const good = normaliseFixture({ ...base, lineup: { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'] } });
-  assert.deepEqual(good.lineup, { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'] });
+  const good = normaliseFixture({ ...base, lineup: { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'], reserves: ['c'] } });
+  assert.deepEqual(good.lineup, { slots: [{ pos: 'GK', id: 'a', offPos: false }, { pos: 'DEF', id: null, offPos: false }], subs: ['b'], reserves: ['c'] });
   const bad = normaliseFixture({ ...base, lineup: { slots: [{ pos: 'STRIKER', id: 5 }], subs: 'x' } });
-  assert.deepEqual(bad.lineup, { slots: [{ pos: 'MID', id: null, offPos: false }], subs: [] });
+  assert.deepEqual(bad.lineup, { slots: [{ pos: 'MID', id: null, offPos: false }], subs: [], reserves: [] });
   assert.equal(normaliseFixture({ ...base, lineup: 'nope' }).lineup, undefined);
 });

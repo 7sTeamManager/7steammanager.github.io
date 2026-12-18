@@ -67,7 +67,7 @@ export function availabilitySummary(players, availability = {}, needed = 7) {
 
 const byRatingThenName = (a, b) => b.rating - a.rating || a.name.localeCompare(b.name);
 
-export function suggestLineup(players, availability = {}, formation = FORMATION) {
+export function suggestLineup(players, availability = {}, formation = FORMATION, bench = Infinity) {
   let pool = players.filter((p) => availability[p.id] === 'in').sort(byRatingThenName);
   const slots = [];
   for (const pos of POSITIONS) for (let i = 0; i < (formation[pos] ?? 0); i++) slots.push({ pos, id: null, offPos: false });
@@ -84,7 +84,8 @@ export function suggestLineup(players, availability = {}, formation = FORMATION)
   // 3. Remaining gaps get the best spare players, flagged as out of position.
   for (const slot of slots) if (!slot.id && pool.length) take(pool[0], slot, true);
 
-  return { slots, subs: pool.map((p) => p.id) };
+  const spare = pool.map((p) => p.id);
+  return { slots, subs: spare.slice(0, bench), reserves: spare.slice(bench) };
 }
 
 const kickoff = (f) => `${f.date} ${f.time || '99:99'}`;
@@ -188,9 +189,37 @@ export function normaliseFixture(raw) {
 
 // ---------- Team pages: formats, teams, managers ----------
 
-export const FORMATIONS = { 7: FORMATION, 11: { GK: 1, DEF: 4, MID: 4, FWD: 2 } };
-const toFormat = (v) => (Number(v) === 11 ? 11 : 7);
-export const formationFor = (format) => FORMATIONS[toFormat(format)];
+// Formats, their formations (written back to front, keeper not counted),
+// the default shape and a default bench size. Managers can change both.
+export const FORMATS = {
+  5: { formations: ['1-2-1', '2-2', '2-1-1', '1-1-2', '3-1'], default: '1-2-1', bench: 3 },
+  7: { formations: ['2-3-1', '3-2-1', '3-1-2', '2-1-2-1', '2-2-2', '1-3-2'], default: '2-3-1', bench: 5 },
+  11: {
+    formations: ['4-4-2', '4-3-3', '4-2-3-1', '4-5-1', '4-1-4-1', '4-4-1-1', '4-3-2-1', '4-1-2-1-2', '3-5-2', '3-4-3', '3-4-1-2', '5-3-2', '5-4-1'],
+    default: '4-4-2',
+    bench: 5,
+  },
+};
+const toFormat = (v) => (Number(v) in FORMATS ? Number(v) : 7);
+const MAX_BENCH = 12;
+
+// '4-2-3-1' -> keeper, then the back line as defence, the front line as attack, lines between as midfield.
+export function formationRows(name) {
+  const lines = String(name).split('-').map(Number);
+  return [{ pos: 'GK', count: 1 }, ...lines.map((count, i) => ({
+    pos: i === 0 ? 'DEF' : i === lines.length - 1 ? 'FWD' : 'MID',
+    count,
+  }))];
+}
+
+export function formationCounts(name) {
+  const c = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+  for (const r of formationRows(name)) c[r.pos] += r.count;
+  return c;
+}
+
+const pickFormation = (format, name) => (FORMATS[format].formations.includes(name) ? name : FORMATS[format].default);
+export const formationFor = (format, name) => formationCounts(pickFormation(toFormat(format), name));
 
 export function cleanTeam(input) {
   const name = String(input?.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -199,7 +228,15 @@ export function cleanTeam(input) {
 }
 
 export function normaliseTeam(raw) {
-  return { name: str(raw?.name, 40), format: toFormat(raw?.format), ownerUid: str(raw?.ownerUid, 128) };
+  const format = toFormat(raw?.format);
+  const b = Number.parseInt(raw?.bench, 10);
+  return {
+    name: str(raw?.name, 40),
+    format,
+    formation: pickFormation(format, raw?.formation),
+    bench: Number.isFinite(b) ? Math.min(MAX_BENCH, Math.max(0, b)) : FORMATS[format].bench,
+    ownerUid: str(raw?.ownerUid, 128),
+  };
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -231,6 +268,8 @@ export function removeManager(access, email) {
   return { ok: true, access: { ...access, managers: access.managers.filter((m) => m !== e) } };
 }
 
+const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+
 function normaliseLineup(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.slots)) return undefined;
   return {
@@ -239,6 +278,7 @@ function normaliseLineup(raw) {
       id: typeof s?.id === 'string' && s.id ? s.id : null,
       offPos: typeof s?.id === 'string' && s.id ? Boolean(s.offPos) : false,
     })),
-    subs: Array.isArray(raw.subs) ? raw.subs.filter((x) => typeof x === 'string') : [],
+    subs: ids(raw.subs),
+    reserves: ids(raw.reserves),
   };
 }

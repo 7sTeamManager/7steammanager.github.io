@@ -32,3 +32,4 @@ Home view (sign in, my teams, create form). Team header: format, share link, sig
 
 ### Task 5: ship
 `firestore.rules` for the spec; merge, push, confirm deploy; hand over rules.
+Ruling (team pages): Agnelo added 5-a-side, all formations and bench sizes mid-build; FORMATIONS became FORMATS with named formations, team gains formation+bench; earlier tests updated to the new spec.

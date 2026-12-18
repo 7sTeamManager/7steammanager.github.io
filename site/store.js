@@ -243,11 +243,12 @@ export function createStore(onChange, opts = {}) {
 
   // Rename or change format, keeping everything else on the team document (its owner).
   function saveTeam(fields) {
-    const next = {};
-    if ('name' in fields) next.name = String(fields.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 40);
-    if ('format' in fields) next.format = Number(fields.format) === 11 ? 11 : 7;
-    const body = { ...teamRaw, ...next };
-    return write(paths.team, () => db.doc(paths.team).set(body), () => { state.team = normaliseTeam({ ...state.team, ...next }); });
+    const merged = { ...teamRaw, ...state.team, ...fields };
+    if ('format' in fields && !('formation' in fields) && Number(fields.format) !== state.team.format) delete merged.formation;
+    if ('format' in fields && !('bench' in fields) && Number(fields.format) !== state.team.format) delete merged.bench;
+    const { ownerUid, ...clean } = normaliseTeam(merged);
+    const body = { ...teamRaw, ...clean };
+    return write(paths.team, () => db.doc(paths.team).set(body), () => { state.team = normaliseTeam(body); });
   }
   const saveTeamName = (name) => saveTeam({ name });
 

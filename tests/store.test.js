@@ -97,7 +97,7 @@ test('team name is saved to settings/team', async () => {
   await s.started;
   await s.saveTeamName('  Rootz Rovers ');
   await tick();
-  assert.deepEqual(fake.docs.get('settings/team'), { name: 'Rootz Rovers' });
+  assert.equal(fake.docs.get('settings/team').name, 'Rootz Rovers');
   assert.equal(s.state.team.name, 'Rootz Rovers');
 });
 
@@ -156,7 +156,7 @@ test('team mode reads the team from its own paths', async () => {
   const s = createStore(() => {}, teamOpts(fake));
   await s.started; await tick();
   assert.deepEqual(s.state.players.map((p) => p.name), ['Kai']);
-  assert.deepEqual(s.state.team, { name: 'Rootz FC', format: 11, ownerUid: 'u1' });
+  assert.deepEqual(s.state.team, { name: 'Rootz FC', format: 11, formation: '4-4-2', bench: 5, ownerUid: 'u1' });
   assert.equal(s.state.teamMissing, false);
 });
 
@@ -199,9 +199,11 @@ test('saveTeam keeps the owner when renaming or changing format', async () => {
   const s = createStore(() => {}, teamOpts(fake));
   await s.started; await tick();
   s.setUser({ uid: 'u1', email: 'owner@x.com' }); await tick();
-  await s.saveTeam({ name: 'Rootz United', format: 7 }); await tick();
-  assert.deepEqual(fake.docs.get(T), { name: 'Rootz United', format: 7, ownerUid: 'u1' });
+  await s.saveTeam({ name: 'Rootz United', format: 7, formation: '3-2-1', bench: 4 }); await tick();
+  assert.deepEqual(fake.docs.get(T), { name: 'Rootz United', format: 7, formation: '3-2-1', bench: 4, ownerUid: 'u1' });
   assert.equal(s.state.team.format, 7);
+  await s.saveTeam({ format: 11 }); await tick();
+  assert.equal(fake.docs.get(T).formation, '4-4-2', 'switching format resets a formation that no longer fits');
 });
 
 test('an availability tap can save the lineup with it', async () => {
