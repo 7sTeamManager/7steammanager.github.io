@@ -10,7 +10,7 @@ test('anywhere else keeps the firebaseapp.com sign-in domain', () => {
   assert.equal(authDomainFor('agzzgaara.github.io', ['7steammanager.github.io']), FIREBASE_CONFIG.authDomain);
 });
 
-test('same-domain sign-in stays off until the redirect address is added in Google Cloud', () => {
-  assert.deepEqual(SELF_HOSTED_AUTH, []);
-  assert.equal(authDomainFor('7steammanager.github.io'), 'fir-team-manager.firebaseapp.com');
+test('the live site signs in through its own domain (redirect address now authorised in Google Cloud)', () => {
+  assert.deepEqual(SELF_HOSTED_AUTH, ['7steammanager.github.io']);
+  assert.equal(authDomainFor('7steammanager.github.io'), '7steammanager.github.io');
 });
