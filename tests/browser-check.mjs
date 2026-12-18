@@ -1,21 +1,30 @@
 // End-to-end check of the page in headless Chrome.
-// Run: node tests/browser-check.mjs   (exits non-zero on any failed check)
+// Run: npm run test:browser   (exits non-zero on any failed check)
+// Needs Playwright's Chromium (npx playwright install chromium), or set CHROME_PATH to a Chrome binary.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const require = createRequire('/opt/npm-tools/node_modules/');
+const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const shots = path.join(root, '.superpowers', 'shots');
+const shots = path.join(root, 'test-results', 'screenshots');
 mkdirSync(shots, { recursive: true });
 
-const PORT = 8765;
-const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: path.join(root, 'site'), stdio: 'ignore' });
-await new Promise((r) => setTimeout(r, 600));
-const URL = `http://127.0.0.1:${PORT}/index.html`;
+// Tiny static server for site/ (ES modules don't load from file://).
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = createServer((req, res) => {
+  const file = path.join(root, 'site', path.normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^([/\\.])+/, ''));
+  try {
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const URL = `http://127.0.0.1:${server.address().port}/index.html`;
 
 const fakeSrc = readFileSync(path.join(root, 'tests', 'fake-db.js'), 'utf8').replace('export function', 'function');
 const isoDay = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -23,7 +32,7 @@ const isoDay = (offset) => { const d = new Date(); d.setDate(d.getDate() + offse
 let failures = 0;
 const check = (ok, label) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}`); if (!ok) failures++; };
 
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 
 async function openPage({ width = 1280, height = 900, scheme = 'light', init } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: scheme });
@@ -177,6 +186,6 @@ for (const [width, scheme] of [[390, 'light'], [390, 'dark'], [1280, 'dark']]) {
 }
 
 await browser.close();
-server.kill();
+server.close();
 console.log(failures ? `\n${failures} check(s) failed` : '\nall browser checks passed');
 process.exit(failures ? 1 : 0);

@@ -3,6 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test \"tests/**/*.test.js\""
+    "test": "node --test \"tests/**/*.test.js\"",
+    "test:browser": "node tests/browser-check.mjs",
+    "start": "npx --yes serve site"
+  },
+  "description": "One-page manager for a 7-a-side football team: squad, availability, lineup, results, even teams.",
+  "devDependencies": {
+    "playwright": "^1.63.0"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
