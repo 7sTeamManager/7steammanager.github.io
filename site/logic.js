@@ -94,3 +94,52 @@ export function nextFixture(fixtures, today) {
     .filter((f) => !f.result && f.date >= today)
     .sort((a, b) => kickoff(a).localeCompare(kickoff(b)))[0] ?? null;
 }
+
+// ---------- Teams and stats ----------
+
+export function splitTeams(players, ids) {
+  const chosen = players.filter((p) => ids.includes(p.id));
+  const order = [
+    ...chosen.filter((p) => p.pos === 'GK').sort(byRatingThenName),
+    ...chosen.filter((p) => p.pos !== 'GK').sort(byRatingThenName),
+  ];
+  const max = Math.ceil(chosen.length / 2);
+  const t = { a: [], b: [], ratingA: 0, ratingB: 0 };
+  for (const p of order) {
+    let side;
+    if (t.a.length >= max) side = 'b';
+    else if (t.b.length >= max) side = 'a';
+    else if (t.ratingA !== t.ratingB) side = t.ratingA < t.ratingB ? 'a' : 'b';
+    else side = t.b.length < t.a.length ? 'b' : 'a';
+    t[side].push(p.id);
+    if (side === 'a') t.ratingA += p.rating; else t.ratingB += p.rating;
+  }
+  return t;
+}
+
+const playedInOrder = (fixtures) => fixtures.filter((f) => f.result).sort((a, b) => kickoff(a).localeCompare(kickoff(b)));
+
+export function teamRecord(fixtures) {
+  const r = { played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, gd: 0, points: 0, form: [] };
+  for (const { result: { gf, ga } } of playedInOrder(fixtures)) {
+    const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
+    r.played++; r.gf += gf; r.ga += ga;
+    if (res === 'W') r.won++; else if (res === 'D') r.drawn++; else r.lost++;
+    r.form.push(res);
+  }
+  r.gd = r.gf - r.ga;
+  r.points = r.won * 3 + r.drawn;
+  r.form = r.form.slice(-5);
+  return r;
+}
+
+export function playerStats(players, fixtures) {
+  const rows = new Map(players.map((p) => [p.id, { id: p.id, name: p.name, apps: 0, goals: 0, assists: 0 }]));
+  for (const f of fixtures) {
+    if (!f.result) continue;
+    for (const [id, v] of Object.entries(f.availability ?? {})) if (v === 'in' && rows.has(id)) rows.get(id).apps++;
+    for (const [id, n] of Object.entries(f.result.scorers ?? {})) if (rows.has(id)) rows.get(id).goals += n;
+    for (const [id, n] of Object.entries(f.result.assists ?? {})) if (rows.has(id)) rows.get(id).assists += n;
+  }
+  return [...rows.values()].sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.name.localeCompare(b.name));
+}

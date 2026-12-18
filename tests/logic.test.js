@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   POSITIONS, FORMATION, escapeHtml, cleanPlayer, cleanResult, nextAvailability,
   availabilitySummary, suggestLineup, nextFixture,
+  splitTeams, teamRecord, playerStats,
 } from '../site/logic.js';
 
 // ---------- Task 1: validation helpers ----------
@@ -158,4 +159,68 @@ test('nextFixture picks the earliest unplayed match from today on', () => {
 test('nextFixture returns null when nothing is coming up', () => {
   assert.equal(nextFixture([{ id: 'old', date: '2026-12-01', time: '10:00' }], '2026-12-18'), null);
   assert.equal(nextFixture([], '2026-12-18'), null);
+});
+
+// ---------- Task 3: teams and stats ----------
+
+const total = (squad, list) => list.reduce((t, id) => t + squad.find((x) => x.id === id).rating, 0);
+
+test('splitTeams makes two even sides', () => {
+  const squad = [['a', 5], ['b', 4], ['c', 3], ['d', 3], ['e', 2], ['f', 1]].map(([id, r]) => pl(id, 'MID', r));
+  const t = splitTeams(squad, squad.map((x) => x.id));
+  assert.equal(t.ratingA, 9);
+  assert.equal(t.ratingB, 9);
+  assert.deepEqual([t.a.length, t.b.length], [3, 3]);
+  assert.deepEqual([...t.a, ...t.b].sort(), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(total(squad, t.a), t.ratingA);
+});
+
+test('splitTeams keeps sizes within one with an odd number', () => {
+  const squad = [5, 4, 3, 2, 1].map((r, i) => pl('p' + i, 'MID', r));
+  const t = splitTeams(squad, squad.map((x) => x.id));
+  assert.deepEqual([t.a.length, t.b.length].sort(), [2, 3]);
+});
+
+test('splitTeams puts two keepers on opposite sides', () => {
+  const squad = [pl('g1', 'GK', 2), pl('g2', 'GK', 3), pl('m1', 'MID', 5), pl('m2', 'MID', 4), pl('m3', 'MID', 1), pl('m4', 'MID', 1)];
+  const t = splitTeams(squad, squad.map((x) => x.id));
+  assert.equal(t.a.filter((id) => id.startsWith('g')).length, 1);
+  assert.equal(t.b.filter((id) => id.startsWith('g')).length, 1);
+});
+
+test('splitTeams only uses the chosen players', () => {
+  const squad = [pl('a', 'MID', 3), pl('b', 'MID', 3), pl('c', 'MID', 3)];
+  const t = splitTeams(squad, ['a', 'c', 'ghost']);
+  assert.deepEqual([...t.a, ...t.b].sort(), ['a', 'c']);
+});
+
+const played = (id, date, gf, ga, extra = {}) => ({ id, date, time: '10:00', result: { gf, ga, scorers: {}, assists: {} }, ...extra });
+
+test('teamRecord adds up the season and lists form oldest first', () => {
+  const fx = [
+    played('f2', '2026-12-06', 1, 2), played('f1', '2026-11-29', 6, 3),
+    { id: 'f4', date: '2026-12-20', time: '10:00' }, played('f3', '2026-12-13', 2, 2),
+  ];
+  assert.deepEqual(teamRecord(fx), {
+    played: 3, won: 1, drawn: 1, lost: 1, gf: 9, ga: 7, gd: 2, points: 4, form: ['W', 'L', 'D'],
+  });
+});
+
+test('teamRecord form shows only the last five', () => {
+  const fx = [1, 2, 3, 4, 5, 6].map((d) => played('f' + d, `2026-10-0${d}`, d === 1 ? 0 : 2, 1));
+  assert.deepEqual(teamRecord(fx).form, ['W', 'W', 'W', 'W', 'W']);
+});
+
+test('stats ignore players no longer in the squad', () => {
+  const squad = [pl('a', 'MID', 3), pl('b', 'FWD', 3), pl('z', 'DEF', 3)];
+  const fx = [
+    { ...played('f1', '2026-11-29', 3, 0), availability: { a: 'in', b: 'in', c: 'in' }, result: { gf: 3, ga: 0, scorers: { a: 2, c: 1 }, assists: { b: 1 } } },
+    { ...played('f2', '2026-12-06', 1, 1), availability: { a: 'out', b: 'in' }, result: { gf: 1, ga: 1, scorers: { b: 1 }, assists: {} } },
+    { id: 'f3', date: '2026-12-20', time: '10:00', availability: { a: 'in' } },
+  ];
+  assert.deepEqual(playerStats(squad, fx), [
+    { id: 'a', name: 'a', apps: 1, goals: 2, assists: 0 },
+    { id: 'b', name: 'b', apps: 2, goals: 1, assists: 1 },
+    { id: 'z', name: 'z', apps: 0, goals: 0, assists: 0 },
+  ]);
 });
