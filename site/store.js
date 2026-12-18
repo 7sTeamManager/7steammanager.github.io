@@ -6,7 +6,7 @@ import { normalisePlayer, normaliseFixture } from './logic.js';
 
 const KEY = 'sevens-team-v1';
 const NOTES = {
-  local: 'Saving in this browser only. Open the page on claude.ai, signed in, to keep the squad for everyone.',
+  local: 'Your changes are saved in this browser only.',
   slow: 'Can’t reach your saved squad yet. Changes are kept in this browser for now.',
   stale: 'Can’t reach your saved squad yet. What you see may be out of date.',
   back: 'Connected. Showing your saved squad.',

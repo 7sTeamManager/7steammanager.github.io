@@ -1,5 +1,9 @@
 # 7s Team Manager
 
+[![Test and deploy](https://github.com/Agzzgaara/7s-team-manager/actions/workflows/pages.yml/badge.svg)](https://github.com/Agzzgaara/7s-team-manager/actions/workflows/pages.yml)
+
+**Live demo: https://agzzgaara.github.io/7s-team-manager/** (the demo saves to your own browser only)
+
 A one-page web app for running a 7-a-side football team: who's in for Sunday, a suggested starting seven drawn on a pitch, results and top scorers, and even teams for training.
 
 ![Match view on desktop](docs/screenshots/match-desktop-dark.png)
@@ -35,6 +39,10 @@ npm start            # serves site/ at http://localhost:3000
 ```
 
 ES modules don't load from `file://`, so open the page through a local server, not by double-clicking `index.html`.
+
+## Deployment
+
+Every push to `main` runs the unit tests in GitHub Actions. If they pass, the `site/` folder is published to GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)). A failing test blocks the deploy.
 
 ## Tests
 
