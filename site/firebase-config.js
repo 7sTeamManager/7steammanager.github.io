@@ -12,6 +12,6 @@ export const FIREBASE_CONFIG = {
 
 // Sites that use Firebase. Anywhere else the page uses the claude.ai artifact
 // database or, failing that, this browser's storage.
-export const FIREBASE_HOSTS = ['agzzgaara.github.io'];
+export const FIREBASE_HOSTS = ['7s-team-manager.github.io', '7steammanager.github.io', 'agzzgaara.github.io'];
 
 export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
