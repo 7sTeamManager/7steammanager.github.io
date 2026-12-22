@@ -28,7 +28,7 @@
 - [x] 5. Players' link: `db.batch`, store `reply`, `joinSquad`, `setRegular`, `makePlayersLink`; `firestore.rules`; rules tests against Firebase's emulator in CI.
 - [x] 6. Screens: league picker, weekly slot, player card, "what needs you", group message, league table, calendar button.
 - [x] 7. `robot/check.mjs` and the workflow: schedule, league job, tests, deploy only when something changed, daily check with an issue.
-- [ ] 8. Browser check on phone and desktop, final self-review, publish, check the live site.
+- [x] 8. Browser check on phone and desktop, final self-review, publish, check the live site.
 
 ## Rulings
 
