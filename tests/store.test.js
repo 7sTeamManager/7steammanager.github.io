@@ -339,6 +339,13 @@ test('a lineup saves on its own, and only once ratings have arrived', async () =
   assert.equal(visitor.s.state.ratingsReady, false);
 });
 
+test('when a player’s reply made the record first, the manager’s next save fills in the match details', async () => {
+  const { fake, s } = await leagueStore({}, (f) => f.docs.set(NEXT, { availability: { p1: 'in' } }));
+  await s.saveLineup('lg-2027-01-03-12', { slots: [], subs: ['p1'], reserves: [] }); await tick();
+  const saved = fake.docs.get(NEXT);
+  assert.deepEqual([saved.date, saved.opponent, saved.availability, saved.lineup.subs], ['2027-01-03', 'BOVAHOLICS', { p1: 'in' }, ['p1']]);
+});
+
 test('a weekly team: matches made for it, one skipped and put back', async () => {
   const { fake, s } = await leagueStore({}, (f) => f.docs.set(T, { name: 'X', format: 7, ownerUid: 'u1', weekly: { day: 0, time: '10:00', venue: 'TP' } }));
   assert.equal(s.state.fixtures[0].id, 'wk-2026-12-27');
@@ -443,4 +450,10 @@ test('without a key or a manager, a reply saves nothing', async () => {
   assert.equal(await s.reply('lg-2027-01-03-12', 'p1', 'in'), false);
   assert.equal(await s.joinSquad({ name: 'X', pos: 'GK' }), null);
   assert.deepEqual(fake.ctl.writes, []);
+});
+
+test('someone with the players’ link isn’t told the page is view-only', async () => {
+  const { s } = await leagueStore({ user: null, playerKey: KEY });
+  assert.equal(s.state.note, '');
+  assert.equal(s.state.synced, true);
 });

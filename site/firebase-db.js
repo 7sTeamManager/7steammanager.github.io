@@ -56,7 +56,7 @@ export function createFirebaseDb(sdk, firestore) {
 const AUTH_REASONS = {
   'auth/unauthorized-domain': 'This web address isn’t allowed to sign in yet. In Firebase, add it under Authentication → Settings → Authorised domains.',
   'auth/operation-not-allowed': 'Google sign-in is switched off. In Firebase, turn on Google under Authentication → Sign-in method.',
-  'auth/popup-blocked': 'The sign-in pop-up was blocked. Allow pop-ups for this site and try again.',
+  'auth/popup-blocked': 'The sign-in pop-up was blocked. Open this page in Safari or Chrome itself, not inside another app, and try again.',
   'auth/network-request-failed': 'Sign-in couldn’t reach Google. Check your connection and try again.',
   'auth/web-storage-unsupported': 'This browser is blocking the storage sign-in needs. Try Chrome or Safari, outside private browsing.',
   'auth/operation-not-supported-in-this-environment': 'This browser can’t open the sign-in window. Open the site in Chrome or Safari.',

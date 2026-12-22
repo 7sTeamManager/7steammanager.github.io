@@ -3,6 +3,9 @@ import {
   availabilitySummary, suggestLineup, nextFixture, splitTeams, teamRecord, playerStats,
   FORMATS, formationRows, formationFor, addManager, removeManager, teamInitials,
 } from './logic.js';
+import { seasonStart, repairLineup, sameLineup, versus } from './auto.js';
+import { createPanels, draw } from './panels.js';
+import { createPlayerCard } from './player.js';
 import { makeBadge } from './badge.js';
 import { createStore } from './store.js';
 import { rememberTeam } from './teams.js';
@@ -31,7 +34,7 @@ import { authErrorMessage } from './firebase-db.js';
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
   // UI-only state (not saved).
-  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null, user: null, remembered: false };
+  const ui = { fixtureForm: null, resultFor: null, picks: null, teams: null, confirm: null, user: null, remembered: false, allTime: false };
   const WORD = { 5: 'five', 7: 'seven', 11: 'eleven' };
   let ready = false;
   let confirmTimer = null;
@@ -69,6 +72,15 @@ import { authErrorMessage } from './firebase-db.js';
   }
   const useFirebase = FIREBASE_HOSTS.includes(location.hostname) || params.get('backend') === 'firebase';
   const teamId = (params.get('team') ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  // A players' link carries a key; this phone keeps it, so the plain link works for them afterwards too.
+  const playerKey = (() => {
+    const slot = `in:${teamId}`;
+    const given = params.get('in') ?? '';
+    try {
+      if (/^[a-z0-9]{20,64}$/.test(given)) { localStorage.setItem(slot, given); return given; }
+      return localStorage.getItem(slot) ?? '';
+    } catch { return given; }
+  })();
   let fb = null;
   if (useFirebase) {
     try { fb = await connectFirebase(); } catch (e) { console.warn('Firebase did not load', e); }
@@ -79,7 +91,9 @@ import { authErrorMessage } from './firebase-db.js';
     getClaude: () => ({ use: async (n) => (n === 'db' ? fb.db : null) }),
     waitMs: 1,
     paths: { players: `${T}/players`, fixtures: `${T}/fixtures`, team: T },
-    privatePaths: { access: `${T}/private/access`, ratings: `${T}/private/ratings` },
+    privatePaths: { access: `${T}/private/access`, ratings: `${T}/private/ratings`, link: `${T}/private/link` },
+    knockPath: `${T}/private/knock`,
+    playerKey,
   } : {});
   const S = () => store.state;
   const byId = (id) => S().players.find((p) => p.id === id);
@@ -87,6 +101,7 @@ import { authErrorMessage } from './firebase-db.js';
     const u = new URL(location.href);
     u.hash = '';
     u.searchParams.delete('app');
+    u.searchParams.delete('in');
     if (id) u.searchParams.set('team', id); else u.searchParams.delete('team');
     return u.href;
   };
@@ -115,6 +130,56 @@ import { authErrorMessage } from './firebase-db.js';
   }
   addEventListener('hashchange', () => showView(location.hash.slice(1)));
   showView(location.hash.slice(1));
+  const goTo = (name) => { location.hash = `#${name}`; showView(name); };
+
+  // ---------- autopilot ----------
+  const when = (f, style) => [fmtDate(f.date), f.time, style === 'short' ? '' : f.venue].filter(Boolean).join(style === 'short' ? ', ' : ' · ');
+  const upcoming = (s) => s.fixtures.filter((f) => !f.result && !f.off && f.date >= today());
+  // Managers see the best lineup; everyone else sees the saved one, put right if replies have changed since.
+  const lineupFor = (s, fx) => {
+    const counts = formationFor(s.team.format, s.team.formation);
+    const replies = fx?.availability ?? {};
+    return s.readOnly ? repairLineup(fx?.lineup, s.players, replies, counts, s.team.bench) : suggestLineup(s.players, replies, counts, s.team.bench);
+  };
+  const thisSeason = (s) => {
+    const from = s.team.league ? seasonStart(s.league, s.team.league, s.team.format) : '';
+    return { from, fixtures: from && !ui.allTime ? s.fixtures.filter((f) => f.date >= from) : s.fixtures };
+  };
+  const panels = store && createPanels({ store, $, today, when, linkTo, teamId, lineupFor, upcoming, openResult: (id) => { goTo('results'); openResult(id); $('result-panel').scrollIntoView({ block: 'nearest' }); }, showView: goTo });
+  const player = store && createPlayerCard({ store, card: $('me-card'), draw, teamId, upcoming, when, calendarLink: panels.calendarLink });
+
+  // The league's fixtures, scores and table, published with the site by the robot.
+  let leagueLoaded = 0;
+  let filing = false;
+  async function loadLeague() {
+    leagueLoaded = Date.now();
+    try {
+      const res = await fetch('league.json', { cache: 'no-cache' });
+      if (res.ok) { filing = false; store.setLeague(await res.json()); }
+    } catch { /* offline: what the team has saved still shows */ }
+  }
+  if (fb && !home) {
+    loadLeague();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - leagueLoaded > 300000) loadLeague(); });
+  }
+
+  // While a manager has the page open: save the lineup as replies come in, and file finished matches.
+  let lineupTimer = null;
+  let lineupSaves = 0;
+  function keepInStep(s) {
+    clearTimeout(lineupTimer);
+    if (!fb || s.readOnly || !s.synced || !s.ratingsReady) return;
+    if (s.league && !filing) { filing = true; store.closeMatches(); }
+    const fx = nextFixture(s.fixtures, today());
+    const behind = (state, f) => { const best = lineupFor(state, f); return sameLineup(best, f.lineup) || (!f.lineup && !best.slots.some((x) => x.id)) ? null : best; };
+    if (!fx || lineupSaves >= 20 || !behind(s, fx)) return;
+    lineupTimer = setTimeout(() => {
+      const now = S();
+      const f = now.fixtures.find((x) => x.id === fx.id);
+      const best = f && !now.readOnly && behind(now, f);
+      if (best) { lineupSaves++; store.saveLineup(f.id, best); }
+    }, 1500);
+  }
 
   function render() {
     const s = S();
@@ -141,7 +206,10 @@ import { authErrorMessage } from './firebase-db.js';
     renderSquad(s);
     renderResults(s);
     renderTeams(s);
+    panels.render(s);
+    player.render(s);
     lockIfReadOnly(s.readOnly);
+    keepInStep(s);
     if (!ready) {
       ready = true;
       const flag = document.createElement('i');
@@ -203,18 +271,24 @@ import { authErrorMessage } from './firebase-db.js';
     const av = fx?.availability ?? {};
     const card = $('fixture-card');
     const confirmFx = ui.confirm === `fx:${fx?.id}`;
-    card.innerHTML = fx
-      ? `<p class="kicker">Next match</p><p class="opp">vs ${esc(fx.opponent)}</p>
-         <p class="when">${esc(fmtDate(fx.date))}${fx.time ? ` · ${esc(fx.time)}` : ''}${fx.venue ? ` · ${esc(fx.venue)}` : ''}</p>
-         <div class="row"><button id="fx-result" class="primary" type="button">Enter the score</button>
-         <button id="fx-edit" type="button">Edit</button>
-         <button id="fx-delete" class="${confirmFx ? 'danger' : ''}" type="button">${confirmFx ? 'Sure? Tap again' : 'Remove'}</button>
-         <button id="fx-add" type="button">Add another match</button></div>`
+    const auto = fx && fx.source !== 'own';
+    const league = fx?.source === 'league';
+    const buttons = !fx ? '' : [
+      s.players.length && '<button id="fx-message" class="primary" type="button">Message the group</button>',
+      (!league || fx.date <= today()) && `<button id="fx-result" class="${s.players.length ? '' : 'primary'}" type="button">Enter the score</button>`,
+      !league && '<button id="fx-edit" type="button">Edit</button>',
+      !auto && `<button id="fx-delete" class="${confirmFx ? 'danger' : ''}" type="button">${confirmFx ? 'Sure? Tap again' : 'Remove'}</button>`,
+      auto && !league && '<button id="fx-skip" type="button">No game this week</button>',
+      '<button id="fx-add" type="button">Add another match</button>',
+    ].filter(Boolean).join('');
+    draw(card, fx
+      ? `<p class="kicker">Next match${league ? ', from the league' : ''}</p><p class="opp">${esc(versus(fx))}</p>
+         <p class="when">${esc(when(fx))}</p><div class="row">${buttons}</div>`
       : s.readOnly
         ? `<p class="kicker">No match coming up</p><p class="opp">Next match to be confirmed</p>
          <p class="muted">The manager hasn't added the next fixture yet.</p>`
         : `<p class="kicker">No match coming up</p><p class="opp">Add your next match</p>
-         <p class="muted">Then tap who's in and the pitch fills with a starting ${WORD[s.team.format]}.</p>`;
+         <p class="muted">Then tap who's in and the pitch fills with a starting ${WORD[s.team.format]}.</p>`);
 
     const form = $('fixture-form');
     const wantForm = ui.fixtureForm !== null || !fx;
@@ -226,8 +300,7 @@ import { authErrorMessage } from './firebase-db.js';
     const sum = availabilitySummary(s.players, av, s.team.format);
     const total = s.players.length || 1;
     $('avail-bar').innerHTML = `<span class="i" style="width:${(sum.in.length / total) * 100}%"></span><span class="m" style="width:${(sum.maybe.length / total) * 100}%"></span>`;
-    const saved = s.readOnly && fx?.lineup?.slots.length === s.team.format ? fx.lineup : null;
-    const lineup = saved ?? suggestLineup(s.players, fx ? av : {}, formationFor(s.team.format, s.team.formation), s.team.bench);
+    const lineup = lineupFor(s, fx);
     const word = WORD[s.team.format];
     const need = sum.short ? `${sum.short} more needed for a full ${word}` : `Full ${word}${lineup.subs.length ? ` plus ${lineup.subs.length} on the bench` : ''}`;
     $('headcount').textContent = `${sum.in.length} in · ${sum.maybe.length} maybe · ${sum.out.length} out${sum.unknown.length ? ` · ${sum.unknown.length} not replied` : ''}. ${need}.`;
@@ -243,6 +316,7 @@ import { authErrorMessage } from './firebase-db.js';
       const st = av[p.id] ?? 'none';
       btn.dataset.state = st;
       btn.querySelector('b').textContent = STATE_LABEL[st] ?? 'Not replied';
+      btn.querySelector('small').textContent = `${p.pos}${fx?.assumed?.includes(p.id) ? ' · every week' : ''}`;
       btn.setAttribute('aria-label', `${p.name}, ${STATE_LABEL[st] ?? 'not replied'}. Tap to change.`);
     });
     drawPitch(lineup, s.team);
@@ -250,13 +324,13 @@ import { authErrorMessage } from './firebase-db.js';
 
   // ---------- squad ----------
   function renderSquad(s) {
-    const stats = new Map(playerStats(s.players, s.fixtures).map((r) => [r.id, r]));
+    const stats = new Map(playerStats(s.players, thisSeason(s).fixtures).map((r) => [r.id, r]));
     const rows = [...s.players].sort(posOrder);
     $('squad-table').querySelector('tbody').innerHTML = rows.length
       ? rows.map((p) => {
         const st = stats.get(p.id);
         const sure = ui.confirm === `pl:${p.id}`;
-        return `<tr data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b></td><td><span class="tag">${p.pos}</span></td>
+        return `<tr data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${p.regular ? '<br><small class="muted">In every week</small>' : ''}</td><td><span class="tag">${p.pos}</span></td>
           <td class="coach-only"><span class="dots" role="img" aria-label="Ability ${p.rating} of 5">${'●'.repeat(p.rating)}${'○'.repeat(5 - p.rating)}</span></td>
           <td class="n">${st.apps}</td><td class="n">${st.goals}</td><td class="n">${st.assists}</td>
           <td><div class="row"><button class="edit" type="button" data-id="${esc(p.id)}">Edit</button>
@@ -272,6 +346,7 @@ import { authErrorMessage } from './firebase-db.js';
     $('pl-name').value = '';
     $('pl-pos').value = 'MID';
     $('pl-rating').value = '3';
+    $('pl-regular').checked = false;
     $('pl-error').textContent = '';
     $('pl-save').textContent = 'Add player';
     $('pl-cancel').hidden = true;
@@ -279,7 +354,12 @@ import { authErrorMessage } from './firebase-db.js';
 
   // ---------- results ----------
   function renderResults(s) {
-    const rec = teamRecord(s.fixtures);
+    const { from, fixtures } = thisSeason(s);
+    const older = Boolean(from) && s.fixtures.some((f) => f.result && f.date < from);
+    $('season-title').textContent = ui.allTime && older ? 'All time' : 'Season so far';
+    $('season-switch').hidden = !older;
+    $('season-switch').textContent = ui.allTime ? 'Show this season' : 'Show all time';
+    const rec = teamRecord(fixtures);
     $('record-played').textContent = rec.played;
     $('record-wdl').textContent = `${rec.won}-${rec.drawn}-${rec.lost}`;
     $('record-goals').textContent = `${rec.gf}–${rec.ga}`;
@@ -290,26 +370,27 @@ import { authErrorMessage } from './firebase-db.js';
       : '';
 
     const t = today();
-    const waiting = s.fixtures.filter((f) => !f.result && f.date < t).sort((a, b) => a.date.localeCompare(b.date));
-    $('awaiting').innerHTML = waiting.map((f) => `<div class="wait"><span><b>vs ${esc(f.opponent)}</b> · ${esc(fmtDate(f.date))} · waiting for a score</span>
-      <button class="enter-result primary" type="button" data-id="${esc(f.id)}">Enter score</button></div>`).join('');
+    const waiting = fixtures.filter((f) => !f.result && !f.off && f.date < t).sort((a, b) => a.date.localeCompare(b.date));
+    $('awaiting').innerHTML = waiting.map((f) => `<div class="wait"><span><b>${esc(versus(f))}</b> · ${esc(fmtDate(f.date))} · ${f.source === 'league' ? 'the league hasn’t posted the score yet' : 'waiting for a score'}</span>
+      <button class="enter-result${f.source === 'league' ? '' : ' primary'}" type="button" data-id="${esc(f.id)}">Enter score</button></div>`).join('');
 
-    const stats = playerStats(s.players, s.fixtures).filter((r) => r.goals || r.assists).slice(0, 8);
+    const stats = playerStats(s.players, fixtures).filter((r) => r.goals || r.assists).slice(0, 8);
     const max = Math.max(1, ...stats.map((r) => r.goals));
     $('scorers').innerHTML = stats.length
       ? stats.map((r) => `<div class="bar"><span>${esc(r.name)}<small>${plural(r.assists, 'assist')}</small></span>
           <span class="track"><span class="fill" style="width:${(r.goals / max) * 100}%;display:block"></span></span><span class="num">${r.goals}</span></div>`).join('')
       : '<p class="muted">Goals show here once you enter a score.</p>';
 
-    const played = s.fixtures.filter((f) => f.result).sort((a, b) => b.date.localeCompare(a.date));
+    const played = fixtures.filter((f) => f.result).sort((a, b) => b.date.localeCompare(a.date));
     $('results-list').innerHTML = played.length
       ? played.map((f) => {
         const { gf, ga, scorers = {} } = f.result;
         const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
         const who = Object.entries(scorers).map(([id, n]) => byId(id) && `${shortName(byId(id).name)}${n > 1 ? ` ${n}` : ''}`).filter(Boolean).join(', ');
-        return `<div class="res"><span class="chip ${res}">${res}</span><span><b>vs ${esc(f.opponent)}</b><br><span class="muted">${esc(fmtDate(f.date))}</span></span>
+        return `<div class="res"><span class="chip ${res}">${res}</span><span><b>${esc(versus(f))}</b><br><span class="muted">${esc(fmtDate(f.date))}</span></span>
           <span class="score">${gf}–${ga}</span>
-          <span class="meta">${who ? `Goals: ${esc(who)}` : 'No scorers entered'} · <button class="edit-result" type="button" data-id="${esc(f.id)}" style="min-height:36px;padding:0 10px">Edit score</button></span></div>`;
+          <span class="meta"><span>${who ? `Goals: ${esc(who)}` : gf ? 'No scorers entered' : ''}</span>
+          <button class="edit-result" type="button" data-id="${esc(f.id)}">${f.leagueScore ? (who ? 'Edit scorers' : 'Add scorers') : 'Edit score'}</button><button class="share-result" type="button" data-id="${esc(f.id)}">Share</button></span></div>`;
       }).join('')
       : '<p class="muted">No results yet.</p>';
 
@@ -326,18 +407,19 @@ import { authErrorMessage } from './firebase-db.js';
     const ids = new Set([...inIds, ...Object.keys(r.scorers ?? {}), ...Object.keys(r.assists ?? {})]);
     const people = (ids.size ? s.players.filter((p) => ids.has(p.id)) : s.players).sort(posOrder);
     $('result-panel').innerHTML = `<form id="result-form">
-      <h3>Score vs ${esc(fx.opponent)} <span class="muted" style="font:500 15px Barlow,sans-serif">${esc(fmtDate(fx.date))}</span></h3>
-      <div class="score-in" style="margin-top:10px"><label>Us<input id="rs-gf" type="number" inputmode="numeric" min="0" max="99" value="${esc(r.gf)}"></label>
-      <label>Them<input id="rs-ga" type="number" inputmode="numeric" min="0" max="99" value="${esc(r.ga)}"></label></div>
+      <h3>${fx.leagueScore ? 'Scorers' : 'Score'}, ${esc(versus(fx))} <span class="muted" style="font:500 15px Barlow,sans-serif">${esc(fmtDate(fx.date))}</span></h3>
+      <div class="score-in" style="margin-top:10px"><label>Us<input id="rs-gf" type="number" inputmode="numeric" min="0" max="99" value="${esc(r.gf)}"${fx.leagueScore ? ' readonly' : ''}></label>
+      <label>Them<input id="rs-ga" type="number" inputmode="numeric" min="0" max="99" value="${esc(r.ga)}"${fx.leagueScore ? ' readonly' : ''}></label></div>
+      ${fx.leagueScore ? '<p class="muted" style="margin:8px 0 0">The score comes from the league. Just add who scored.</p>' : ''}
       <table id="rs-players"><thead><tr><th>Player</th><th>Goals</th><th>Assists</th></tr></thead><tbody>
       ${people.map((p) => `<tr><td>${esc(p.name)}</td>
         <td><input class="rs-goals" data-id="${esc(p.id)}" type="number" inputmode="numeric" min="0" max="99" aria-label="Goals by ${esc(p.name)}" value="${r.scorers?.[p.id] ?? ''}"></td>
         <td><input class="rs-assists" data-id="${esc(p.id)}" type="number" inputmode="numeric" min="0" max="99" aria-label="Assists by ${esc(p.name)}" value="${r.assists?.[p.id] ?? ''}"></td></tr>`).join('')}
       </tbody></table>
       <p class="err" id="rs-error" role="alert"></p>
-      <div class="row"><button id="rs-save" class="primary" type="submit">Save score</button><button id="rs-cancel" type="button">Cancel</button></div>
+      <div class="row"><button id="rs-save" class="primary" type="submit">${fx.leagueScore ? 'Save scorers' : 'Save score'}</button><button id="rs-cancel" type="button">Cancel</button></div>
     </form>`;
-    $('rs-gf').focus();
+    (fx.leagueScore ? document.querySelector('#result-form .rs-goals') : $('rs-gf'))?.focus();
   }
 
   function closeResult() {
@@ -424,13 +506,7 @@ import { authErrorMessage } from './firebase-db.js';
     const id = el.dataset.id;
     const s = S();
     if (el.matches('nav a')) { showView(el.getAttribute('href').slice(1)); return; }
-    if (el.id === 'share-btn') {
-      const link = linkTo(teamId);
-      $('share-out').hidden = false;
-      $('share-link').value = link;
-      try { await navigator.clipboard.writeText(link); $('share-msg').textContent = 'Link copied. Send it to your players.'; } catch { $('share-msg').textContent = 'Copy this link and send it to your players:'; }
-      return;
-    }
+    if (await player.onClick(el) || await panels.onClick(el)) return;
     if (el.id === 'coach-btn' && fb) {
       try {
         if (ui.user) await fb.signOut(); else await fb.signIn();
@@ -444,12 +520,12 @@ import { authErrorMessage } from './firebase-db.js';
       const fx = nextFixture(s.fixtures, today());
       if (fx) {
         const value = nextAvailability(fx.availability?.[id]);
-        const lineup = suggestLineup(s.players, { ...(fx.availability ?? {}), [id]: value }, formationFor(s.team.format, s.team.formation), s.team.bench);
+        const lineup = lineupFor(s, { ...fx, availability: { ...fx.availability, [id]: value } });
         await store.setAvailability(fx.id, id, value, { lineup });
       }
     } else if (el.id === 'fx-result') {
       const fx = nextFixture(s.fixtures, today());
-      if (fx) { location.hash = '#results'; showView('results'); openResult(fx.id); }
+      if (fx) { goTo('results'); openResult(fx.id); }
     } else if (el.id === 'fx-edit') {
       ui.fixtureForm = nextFixture(s.fixtures, today())?.id ?? 'new';
       $('fixture-form').hidden = true;
@@ -474,6 +550,7 @@ import { authErrorMessage } from './firebase-db.js';
       $('pl-name').value = p.name;
       $('pl-pos').value = p.pos;
       $('pl-rating').value = String(p.rating);
+      $('pl-regular').checked = Boolean(p.regular);
       $('pl-save').textContent = 'Save changes';
       $('pl-cancel').hidden = false;
       $('pl-error').textContent = '';
@@ -491,6 +568,9 @@ import { authErrorMessage } from './firebase-db.js';
     } else if (el.matches('.enter-result, .edit-result')) {
       openResult(id);
       $('result-panel').scrollIntoView({ block: 'nearest' });
+    } else if (el.id === 'season-switch') {
+      ui.allTime = !ui.allTime;
+      render();
     } else if (el.id === 'rs-cancel') {
       closeResult();
     } else if (el.id === 'edit-team') {
@@ -524,7 +604,8 @@ import { authErrorMessage } from './firebase-db.js';
     }
   });
 
-  document.addEventListener('change', (e) => {
+  document.addEventListener('change', async (e) => {
+    if (store && await player.onChange(e.target)) return;
     if (e.target.id === 'team-format') { fillFormations(Number(e.target.value), $('team-formation').value); return; }
     if (!store || !e.target.matches('input.pick')) return;
     if (e.target.checked) ui.picks.add(e.target.dataset.id); else ui.picks.delete(e.target.dataset.id);
@@ -536,7 +617,8 @@ import { authErrorMessage } from './firebase-db.js';
     const editing = $('pl-id').value || null;
     const r = cleanPlayer({ name: $('pl-name').value, pos: $('pl-pos').value, rating: $('pl-rating').value }, S().players, editing);
     if (!r.ok) { $('pl-error').textContent = r.error; return; }
-    if (await store.savePlayer(editing, r.player)) { resetPlayerForm(); $('pl-name').focus(); }
+    const since = S().players.find((p) => p.id === editing)?.regular || today();
+    if (await store.savePlayer(editing, { ...r.player, regular: $('pl-regular').checked ? since : '' })) { resetPlayerForm(); $('pl-name').focus(); }
     render();
   });
 
@@ -548,8 +630,8 @@ import { authErrorMessage } from './firebase-db.js';
     const id = $('fx-id').value || null;
     const old = id ? S().fixtures.find((f) => f.id === id) : null;
     const body = {
+      availability: {}, result: null, ...old,
       date, time: $('fx-time').value, opponent, venue: $('fx-venue').value.trim().slice(0, 50) || 'Trent Park',
-      availability: old?.availability ?? {}, result: old?.result ?? null,
     };
     if (await store.saveFixture(id, body)) { ui.fixtureForm = null; $('fixture-form').hidden = true; }
     render();
@@ -580,10 +662,11 @@ import { authErrorMessage } from './firebase-db.js';
     if (await store.saveAccess(r.access)) $('mgr-email').value = '';
   });
 
-  document.addEventListener('submit', (e) => {
-    if (e.target.id !== 'result-form') return;
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id === 'result-form') { e.preventDefault(); saveResult(); return; }
+    if (!['join-form', 'league-form', 'weekly-form'].includes(e.target.id)) return;
     e.preventDefault();
-    saveResult();
+    if (!await player.onSubmit(e.target)) await panels.onSubmit(e.target);
   });
 
   addEventListener('claude:export', (e) => {

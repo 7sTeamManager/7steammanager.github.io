@@ -92,7 +92,7 @@ const kickoff = (f) => `${f.date} ${f.time || '99:99'}`;
 
 export function nextFixture(fixtures, today) {
   return fixtures
-    .filter((f) => !f.result && f.date >= today)
+    .filter((f) => !f.result && !f.off && f.date >= today)
     .sort((a, b) => kickoff(a).localeCompare(kickoff(b)))[0] ?? null;
 }
 

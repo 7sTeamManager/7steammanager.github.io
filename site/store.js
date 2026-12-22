@@ -78,6 +78,7 @@ export function createStore(onChange, opts = {}) {
     team: normaliseTeam(null), teamMissing: false,
     players: [], fixtures: [],
     user: null, access: null, ratings: {}, ratingsReady: !privatePaths,
+    synced: false, // squad, matches and team have all arrived from the database
     league: null, playersKey: '', linkReady: false, canReply: Boolean(playerKey && knockPath),
   };
   let db = null;
@@ -110,7 +111,7 @@ export function createStore(onChange, opts = {}) {
   function applyAccess() {
     if (!privatePaths) return;
     state.readOnly = !isManager();
-    if (state.readOnly && (!state.note || state.note === NOTES.readOnly)) state.note = NOTES.viewOnly;
+    if (state.readOnly && !state.canReply && (!state.note || state.note === NOTES.readOnly)) state.note = NOTES.viewOnly;
     if (!state.readOnly && state.note === NOTES.viewOnly) state.note = '';
   }
 
@@ -175,6 +176,12 @@ export function createStore(onChange, opts = {}) {
       }
       state.mode = 'cloud';
     };
+    const arrived = new Set();
+    const got = (what, snap) => {
+      settle(snap);
+      if (!snap.metadata?.fromCache) arrived.add(what);
+      state.synced = arrived.size === 3;
+    };
     const lost = () => {
       if (state.mode === 'loading') state.mode = 'cloud';
       state.note = NOTES.lost;
@@ -183,19 +190,19 @@ export function createStore(onChange, opts = {}) {
     if (wasLocal) state.note = NOTES.back;
     applyAccess();
     db.collection(paths.players).onSnapshot((snap) => {
-      settle(snap);
+      got('players', snap);
       rawPlayers = snap.docs.map((s) => normalisePlayer({ ...s.data(), id: s.id }));
       refreshPlayers();
       emit();
     }, lost);
     db.collection(paths.fixtures).onSnapshot((snap) => {
-      settle(snap);
+      got('fixtures', snap);
       rawFixtures = snap.docs.map((s) => normaliseFixture({ ...s.data(), id: s.id }));
       refreshFixtures();
       emit();
     }, lost);
     db.doc(paths.team).onSnapshot((snap) => {
-      settle(snap);
+      got('team', snap);
       teamRaw = snap.exists ? { ...snap.data() } : {};
       state.team = normaliseTeam(teamRaw);
       state.teamMissing = !snap.exists;
@@ -276,12 +283,12 @@ export function createStore(onChange, opts = {}) {
   // with its details, so it still makes sense if the league stops listing it.
   function patchFixture(id, patch) {
     const path = `${paths.fixtures}/${id}`;
-    const known = rawFixtures.some((f) => f.id === id);
+    const known = rawFixtures.find((f) => f.id === id);
     const shown = state.fixtures.find((f) => f.id === id);
-    const full = known || !shown ? patch : { ...details(shown), ...patch };
+    const full = known?.date || !shown ? patch : { ...details(shown), ...patch };
     return write(path, () => {
       const doc = db.doc(path);
-      if (known) return doc.update(patch);
+      if (known) return doc.update(full);
       return doc.merge ? doc.merge(full) : doc.set(full);
     }, () => showPatch(id, full));
   }
@@ -310,7 +317,7 @@ export function createStore(onChange, opts = {}) {
   // Files finished league matches: the final score and who was in, so later
   // changes to the squad or the league's site can't rewrite history.
   async function closeMatches() {
-    if (state.readOnly || !db) return;
+    if (state.readOnly || !db || !state.synced) return;
     for (const f of [...state.fixtures]) {
       const known = rawFixtures.some((r) => r.id === f.id);
       if (!f.leagueScore || f.closed || f.date >= today() || !(known || f.assumed.length)) continue;

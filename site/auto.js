@@ -5,6 +5,7 @@ import { suggestLineup, availabilitySummary } from './logic.js';
 
 const TBC = 'Opponent to be confirmed';
 const NO_NAME = 'Unknown opponent'; // what normaliseFixture puts for a blank opponent
+export const versus = (f) => (f.opponent === TBC ? TBC : `vs ${f.opponent}`);
 const AUTO_ID = /^(lg|wk)-(\d{4}-\d{2}-\d{2})(?:-(\w+))?$/;
 export const isAutoId = (id) => AUTO_ID.test(String(id));
 
@@ -23,12 +24,15 @@ const plays = (d, team) => d.matches.some((m) => m.h === team || m.a === team);
 function currentDivisions(data, format, today) {
   const ours = divisions(data).filter((d) => d.live && d.format === format);
   const going = ours.filter((d) => lastDate(d) >= addDays(today, -30));
-  return going.length ? going : ours;
+  const list = going.length ? going : ours;
+  const newest = new Map();
+  for (const d of list) if (lastDate(d) > lastDate(newest.get(d.league) ?? { matches: [] })) newest.set(d.league, d);
+  return list.filter((d) => d.season === newest.get(d.league)?.season);
 }
 
 export function pickerTeams(data, format, today) {
   return currentDivisions(data, format, today).map((d) => ({
-    label: [d.league, d.division].filter(Boolean).join(', '),
+    label: [d.division, d.league].filter(Boolean).join(', '),
     teams: Object.entries(d.teams).map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)),
   }));
 }
@@ -88,6 +92,7 @@ export function mergeFixtures(saved, auto) {
     const { score, ...match } = a;
     const f = { availability: {}, result: null, ...own, ...match, id: own?.id ?? a.id };
     if (a.source === 'weekly' && own) {
+      if (own.date) f.date = own.date; // moved to another day by the manager
       if (named(own)) f.opponent = own.opponent;
       if (own.time) f.time = own.time;
       if (own.venue) f.venue = own.venue;
@@ -162,10 +167,14 @@ export function whatNeedsYou({ fixtures, players, team }, today) {
   const on = fixtures.filter((f) => !f.off);
   const last = on.filter((f) => f.result && f.date <= today && daysBetween(f.date, today) <= 7).at(-1);
   if (last && last.result.gf > 0 && !count(last.result.scorers)) {
-    out.push({ key: 'scorers', id: last.id, text: `Who scored your ${last.result.gf === 1 ? 'goal' : last.result.gf} against ${last.opponent}?` });
+    const against = last.opponent === TBC ? `on ${dayName(last.date)}` : `against ${last.opponent}`;
+    out.push({ key: 'scorers', id: last.id, text: `Who scored your ${last.result.gf === 1 ? 'goal' : last.result.gf} ${against}?` });
   }
   const unscored = on.filter((f) => !f.result && f.source !== 'league' && f.date < today && daysBetween(f.date, today) <= 14).at(-1);
-  if (unscored) out.push({ key: 'score', id: unscored.id, text: `How did you get on against ${unscored.opponent}?` });
+  if (unscored) {
+    const text = unscored.opponent === TBC ? `How did ${dayName(unscored.date)}’s match go?` : `How did you get on against ${unscored.opponent}?`;
+    out.push({ key: 'score', id: unscored.id, text });
+  }
   const next = on.find((f) => !f.result && f.date >= today);
   if (next && players.length && daysBetween(today, next.date) <= 7) {
     const sum = availabilitySummary(players, next.availability, team.format);
@@ -185,7 +194,8 @@ export function groupMessage({ team, fx, players, lineup, link, today }) {
   const sum = availabilitySummary(players, fx.availability, team.format);
   const away = daysBetween(today, fx.date);
   const when = [away === 0 ? 'Today' : away === 1 ? 'Tomorrow' : longDate(fx.date), fx.time, fx.venue].filter(Boolean).join(', ');
-  const lines = [team.name ? `${team.name} v ${fx.opponent}` : fx.opponent, when, ''];
+  const title = fx.opponent === TBC ? `${team.name || 'Us'}: next match` : [team.name, fx.opponent].filter(Boolean).join(' v ');
+  const lines = [title, when, ''];
   if (!sum.short && away <= 1) {
     const starting = lineup.slots.filter((s) => s.id).map((s) => `${nameList(players, [s.id])}${s.pos === 'GK' ? ' (GK)' : ''}`).join(', ');
     lines.push(`Starting: ${starting}.`);
@@ -195,16 +205,17 @@ export function groupMessage({ team, fx, players, lineup, link, today }) {
     return lines.join('\n');
   }
   const maybe = sum.maybe.length ? `, ${sum.maybe.length} maybe` : '';
-  lines.push(`${sum.in.length} in${maybe}. ${sum.short ? `We need ${sum.short} more.` : 'We’ve got a full side.'}`);
+  if (sum.unknown.length === players.length) lines.push(`Who’s in? We need ${team.format}.`);
+  else lines.push(`${sum.in.length} in${maybe}. ${sum.short ? `We need ${sum.short} more.` : 'We’ve got a full side.'}`);
   if (sum.unknown.length) lines.push(`Still to reply: ${nameList(players, sum.unknown)}.`);
-  if (link) lines.push('', `In or out? Tap here: ${link}`);
+  lines.push('', link ? `In or out? Tap here: ${link}` : 'In or out? Reply here.');
   return lines.join('\n');
 }
 
 const ordinal = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 export function resultMessage({ team, fx, players, place, link }) {
   const { gf, ga, scorers = {} } = fx.result;
-  const lines = [`Full time: ${team.name || 'Us'} ${gf}-${ga} ${fx.opponent}`];
+  const lines = [`Full time: ${team.name || 'Us'} ${gf}-${ga}${fx.opponent === TBC ? '' : ` ${fx.opponent}`}`];
   const goals = Object.entries(scorers).sort((a, b) => b[1] - a[1])
     .map(([id, n]) => { const p = players.find((x) => x.id === id); return p && `${p.name}${n > 1 ? ` ${n}` : ''}`; }).filter(Boolean).join(', ');
   if (goals) lines.push(`Goals: ${goals}.`);

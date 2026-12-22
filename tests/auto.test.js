@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   pickerTeams, suggestTeam, currentDivision, leagueMatches, weeklyMatches, mergeFixtures, withRegulars,
-  repairLineup, sameLineup, whatNeedsYou, groupMessage, resultMessage, seasonStart, tablePlace, isAutoId,
+  repairLineup, sameLineup, whatNeedsYou, groupMessage, resultMessage, seasonStart, tablePlace, isAutoId, versus,
 } from '../site/auto.js';
 import { normaliseFixture, formationCounts, suggestLineup } from '../site/logic.js';
 
@@ -23,11 +23,17 @@ const saved = (list) => list.map(normaliseFixture);
 test('the picker offers this season’s teams for the team’s format', () => {
   const p = pickerTeams(DATA, 7, TODAY);
   assert.deepEqual(p.map((g) => [g.label, g.teams.map((t) => t.name)]), [
-    ['Trent Park Sunday 7s, Division One', ['BOVAHOLICS', 'GREAT AGE FC', 'VOID FC']],
-    ['Trent Park Sunday 7s, Division Two', ['DA OPPS', 'MOB CF']],
+    ['Division One, Trent Park Sunday 7s', ['BOVAHOLICS', 'GREAT AGE FC', 'VOID FC']],
+    ['Division Two, Trent Park Sunday 7s', ['DA OPPS', 'MOB CF']],
   ]);
   assert.deepEqual(pickerTeams(DATA, 11, TODAY), []);
   assert.deepEqual(pickerTeams(null, 7, TODAY), []);
+});
+
+test('when a new season is up while the last one is just over, only the new one is offered', () => {
+  const s8 = { ...DATA.divisions[0], id: 'd8', season: 'Season 8', teams: { 1: 'GREAT AGE FC' }, matches: [m('80', '2027-04-04', '1', '2')] };
+  assert.deepEqual(pickerTeams({ divisions: [s8, ...DATA.divisions] }, 7, '2027-01-12').map((g) => g.teams.length), [1]);
+  assert.equal(currentDivision({ divisions: [...DATA.divisions, s8] }, LINK, 7).season, 'Season 8', 'and a linked team moves over by itself');
 });
 
 test('a team name that matches one in the league is suggested, whatever the capitals or "FC"', () => {
@@ -104,6 +110,11 @@ test('a weekly match keeps the manager’s own details, and one marked off is se
   assert.equal(list.find((f) => f.id === 'wk-2026-12-27').off, true);
   const f = list.find((x) => x.id === 'wk-2027-01-03');
   assert.deepEqual([f.time, f.opponent, f.venue, f.availability], ['11:30', 'Real Ale Madrid', 'Y', { a: 'out' }]);
+});
+
+test('a weekly match can be moved to another day', () => {
+  const list = mergeFixtures(saved([{ id: 'wk-2026-12-27', date: '2026-12-28', time: '10:00', opponent: 'Real Ale Madrid' }]), weeklyMatches({ day: 0, time: '10:00', venue: 'X' }, TODAY));
+  assert.deepEqual(list.map((f) => f.date), ['2026-12-28', '2027-01-03', '2027-01-10', '2027-01-17']);
 });
 
 test('last week’s weekly match stays if someone replied to it, taking its day from its id', () => {
@@ -213,6 +224,17 @@ test('the group message says what is needed and links to the replies', () => {
   ].join('\n'));
 });
 
+test('with no opponent yet, nothing says "v Opponent to be confirmed"', () => {
+  const tbc = fx({ opponent: 'Opponent to be confirmed', source: 'weekly' });
+  assert.equal(versus(tbc), 'Opponent to be confirmed');
+  assert.equal(versus(fx({})), 'vs BOVAHOLICS');
+  const text = groupMessage({ team: { name: 'Fives', format: 7 }, fx: tbc, players: squad, lineup: base, link: '', today: '2026-12-29' });
+  assert.match(text, /^Fives: next match\nSunday 3 January/);
+  assert.match(text, /\n\nWho’s in\? We need 7\.\nStill to reply:/, 'and an untouched match asks rather than says "0 in"');
+  assert.deepEqual(needs([{ ...tbc, id: 'p', date: '2026-12-30' }, fx({ availability: allIn })]), [['score', 'How did Wednesday’s match go?']]);
+  assert.equal(resultMessage({ team: { name: 'Fives' }, fx: { ...tbc, result: { gf: 3, ga: 2, scorers: {}, assists: {} } }, players: squad, place: null, link: '' }), 'Full time: Fives 3-2');
+});
+
 test('the day before, with a full side, it sends the team', () => {
   const text = groupMessage({ team: { name: 'Great Age', format: 7 }, fx: fx({ availability: allIn }), players: squad, lineup: base, link: 'https://site/', today: '2027-01-02' });
   assert.match(text, /^Great Age v BOVAHOLICS\nTomorrow, 18:00, Trent Park, Pitch 9\n\nStarting: GK \(GK\), D1, D2, M1, M2, M3, F1\.\nBench: S1, S2\.\n\nCan’t make it any more\? Tap here: https:\/\/site\/$/);
@@ -222,6 +244,8 @@ test('without a link the message still reads properly', () => {
   const text = groupMessage({ team: { name: '', format: 7 }, fx: fx({ time: '', venue: '', availability: allIn }), players: squad, lineup: base, link: '', today: '2027-01-03' });
   assert.match(text, /^BOVAHOLICS\nToday\n\nStarting:/);
   assert.doesNotMatch(text, /Tap here/);
+  const early = groupMessage({ team: { name: '', format: 7 }, fx: fx({}), players: squad, lineup: base, link: '', today: '2026-12-29' });
+  assert.match(early, /In or out\? Reply here\.$/);
 });
 
 test('the result message has the score, scorers and our place', () => {

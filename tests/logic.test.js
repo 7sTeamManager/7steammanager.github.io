@@ -406,3 +406,8 @@ test('"not in this league" is remembered', () => {
   assert.equal(normaliseTeam({ noLeague: true }).noLeague, true);
   assert.equal('noLeague' in normaliseTeam({}), false);
 });
+
+test('a match marked off is never the next match', () => {
+  const list = [{ id: 'a', date: '2026-12-27', off: true }, { id: 'b', date: '2027-01-03' }];
+  assert.equal(nextFixture(list, '2026-12-22').id, 'b');
+});
