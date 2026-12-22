@@ -8,14 +8,12 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Fetch the public league pages once
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node robot/league.mjs --out out --live https://7steammanager.github.io
+      - run: ls out/cal | wc -l; head -c 700 out/cal/512.ics; wc -c out/league.json
+      - name: JSON
         run: |
-          UA="7s-team-manager (+https://7steammanager.github.io)"
-          B=https://football5s.spawtz.com
-          curl -sSL -A "$UA" -w 'list %{http_code} %{size_download} %{url_effective}\n' -o list.html "$B/ActionController/LeagueList"
-          curl -sSL -A "$UA" -w 'fix105 %{http_code} %{size_download}\n' -o fix105.html "$B/Leagues/Fixtures.aspx?SportId=0&VenueId=0&LeagueId=66&SeasonId=13&DivisionId=105"
-          sleep 2
-          curl -sSL -A "$UA" -w 'std105 %{http_code} %{size_download}\n' -o std105.html "$B/Leagues/Standings?SportId=0&VenueId=0&LeagueId=66&SeasonId=13&DivisionId=105"
-          tar cz list.html fix105.html std105.html | base64 -w 200 > pages.b64
-          wc -c pages.b64
-          echo "=====BEGIN"; cat pages.b64; echo "=====END"
+          echo "=====BEGIN"; gzip -c out/league.json | base64 -w 200; echo "=====END"
+      - run: node robot/check.mjs || true
