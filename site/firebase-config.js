@@ -21,5 +21,6 @@ export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
 // avoids the cross-site storage that Safari and iPhones block.
 // Each site here must have https://<site>/__/auth/handler as an authorised redirect URI on the
 // Web client in Google Cloud, or Google refuses the sign-in.
-export const SELF_HOSTED_AUTH = ['7steammanager.github.io'];
+// Checked 22 Dec 2026: Google still answers redirect_uri_mismatch for 7steammanager.github.io.
+export const SELF_HOSTED_AUTH = [];
 export const authDomainFor = (hostname, selfHosted = SELF_HOSTED_AUTH) => (selfHosted.includes(hostname) ? hostname : FIREBASE_CONFIG.authDomain);
