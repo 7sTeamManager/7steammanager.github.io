@@ -1,0 +1,20 @@
+name: Which sign-in client (temporary)
+on:
+  push:
+    branches: [probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          cat > p.mjs <<'JS'
+          import { FIREBASE_CONFIG as c } from './site/firebase-config.js';
+          const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${c.apiKey}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ providerId: 'google.com', continueUri: 'https://7steammanager.github.io/__/auth/handler' }) });
+          console.log('CLIENT', new URL((await r.json()).authUri).searchParams.get('client_id'));
+          const p = await (await fetch(`https://identitytoolkit.googleapis.com/v1/projects?key=${c.apiKey}`)).json();
+          console.log('DOMAINS', (p.authorizedDomains ?? []).join(', '));
+          JS
+          node p.mjs
