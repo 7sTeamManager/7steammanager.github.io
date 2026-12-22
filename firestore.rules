@@ -2,8 +2,10 @@ rules_version = '2';
 
 // Team pages.
 // - Anyone with a team's link can read its name, squad and fixtures.
-// - Only that team's managers can change it.
-// - The manager list and ability ratings are private to managers.
+// - Only that team's managers can change it, with one exception: the players' link.
+// - Someone with the players' link can reply for one match at a time, add themselves
+//   to the squad, and tick "in every week". Nothing else.
+// - The manager list, ability ratings and the players' key are private to managers.
 // - Each person's "My teams" list is private to them.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -20,13 +22,42 @@ service cloud.firestore {
     function isManager(teamId) {
       return signedIn() && exists(accessPath(teamId)) && myEmail() in get(accessPath(teamId)).data.managers;
     }
+
+    // The players' link carries a secret key. A player's save includes a "knock" with
+    // that key; the change only counts if a knock with the right key is written in the
+    // very same save (request.time is unique to it). Nobody but managers can read the
+    // key, and nobody at all can read a knock.
+    function linkPath(teamId) {
+      return /databases/$(database)/documents/teams/$(teamId)/private/link;
+    }
+    function knockPath(teamId) {
+      return /databases/$(database)/documents/teams/$(teamId)/private/knock;
+    }
+    function hasPlayersLink(teamId) {
+      return getAfter(knockPath(teamId)).data.at == request.time
+        && getAfter(knockPath(teamId)).data.key == get(linkPath(teamId)).data.key;
+    }
+    // Exactly one player's reply added or changed.
+    function oneReply(before, after) {
+      return after is map
+        && after.size() <= 100
+        && after.values().hasOnly(['in', 'maybe', 'out'])
+        && after.diff(before).affectedKeys().size() == 1
+        && after.diff(before).removedKeys().size() == 0;
+    }
+
     function validTeam(d) {
       return d.name is string && d.name.size() > 0 && d.name.size() <= 40
         && d.format in [5, 7, 11]
         && d.formation is string && d.formation.size() <= 12
         && d.bench is int && d.bench >= 0 && d.bench <= 12
         && (!('badge' in d) || (d.badge is string && d.badge.size() <= 30000
-            && d.badge.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')));
+            && d.badge.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))
+        && (!('league' in d) || (d.league.team is string && d.league.team.matches('^[0-9]{1,12}$')
+            && d.league.name is string && d.league.name.size() <= 60))
+        && (!('weekly' in d) || (d.weekly.day is int && d.weekly.day >= 0 && d.weekly.day <= 6
+            && d.weekly.time is string && d.weekly.time.size() <= 5
+            && d.weekly.venue is string && d.weekly.venue.size() <= 50));
     }
 
     match /teams/{teamId} {
@@ -43,15 +74,50 @@ service cloud.firestore {
       match /players/{playerId} {
         allow read: if true;
         allow write: if isManager(teamId);
+        // Adding yourself: a name and position only.
+        allow create: if hasPlayersLink(teamId)
+          && request.resource.data.keys().hasOnly(['name', 'pos', 'added'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40
+          && request.resource.data.pos in ['GK', 'DEF', 'MID', 'FWD']
+          && request.resource.data.added is string && request.resource.data.added.size() <= 40;
+        // "In every week": the day it was ticked, or empty.
+        allow update: if hasPlayersLink(teamId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['regular'])
+          && request.resource.data.regular is string
+          && request.resource.data.regular.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$');
       }
 
       match /fixtures/{fixtureId} {
         allow read: if true;
         allow write: if isManager(teamId);
+        // Replying to a match that has a record already...
+        allow update: if hasPlayersLink(teamId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availability'])
+          && oneReply(resource.data.get('availability', {}), request.resource.data.availability);
+        // ...or being the first to reply to a league or weekly match.
+        allow create: if hasPlayersLink(teamId)
+          && fixtureId.matches('^(lg|wk)-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]+)?$')
+          && request.resource.data.keys().hasOnly(['availability'])
+          && oneReply({}, request.resource.data.availability);
       }
 
       match /private/ratings {
         allow read, write: if isManager(teamId);
+      }
+
+      match /private/link {
+        allow read, delete: if isManager(teamId);
+        allow create, update: if isManager(teamId)
+          && request.resource.data.key is string
+          && request.resource.data.key.size() >= 20 && request.resource.data.key.size() <= 64;
+      }
+
+      match /private/knock {
+        allow read, delete: if false;
+        allow create, update: if request.resource.data.keys().hasOnly(['key', 'at'])
+          && request.resource.data.at == request.time
+          && request.resource.data.key == get(linkPath(teamId)).data.key;
       }
 
       match /private/access {

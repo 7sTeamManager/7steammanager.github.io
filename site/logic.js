@@ -163,6 +163,7 @@ export function normalisePlayer(raw) {
   };
   if (raw?.sample) out.sample = true;
   if (raw?.added) out.added = str(raw.added);
+  if (DATE.test(raw?.regular)) out.regular = raw.regular; // "in every week", from this date
   return out;
 }
 
@@ -184,6 +185,8 @@ export function normaliseFixture(raw) {
   const lineup = normaliseLineup(raw?.lineup);
   if (lineup) out.lineup = lineup;
   if (raw?.sample) out.sample = true;
+  if (raw?.off === true) out.off = true; // no game that week
+  if (raw?.closed === true) out.closed = true; // finished and filed: replies are final
   return out;
 }
 
@@ -249,6 +252,10 @@ export function normaliseTeam(raw) {
     ownerUid: str(raw?.ownerUid, 128),
   };
   if (validBadge(raw?.badge)) team.badge = raw.badge;
+  if (/^\d{1,12}$/.test(raw?.league?.team ?? '')) team.league = { team: String(raw.league.team), name: str(raw.league.name, 60) };
+  if (raw?.noLeague === true) team.noLeague = true;
+  const day = Number.parseInt(raw?.weekly?.day, 10);
+  if (day >= 0 && day <= 6) team.weekly = { day, time: TIME.test(raw.weekly.time) ? raw.weekly.time : '', venue: str(raw.weekly.venue, 50) };
   return team;
 }
 

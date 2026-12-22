@@ -36,6 +36,13 @@ export function createFirebaseDb(sdk, firestore) {
   };
 
   return {
+    // Several documents in one all-or-nothing save.
+    batch: (writes) => {
+      const b = sdk.writeBatch(firestore);
+      for (const w of writes) b.set(sdk.doc(firestore, w.path), w.data, w.merge ? { merge: true } : {});
+      return wrap(b.commit());
+    },
+    now: () => sdk.serverTimestamp(),
     doc: docRef,
     collection: (path) => ({
       path,

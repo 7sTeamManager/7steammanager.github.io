@@ -12,6 +12,8 @@ function fakeSdk() {
     setDoc: async (ref, data, opts) => { calls.push(['setDoc', ref.path, data, opts]); },
     deleteDoc: async (ref) => { calls.push(['deleteDoc', ref.path]); },
     onSnapshot: (ref, next, error) => { listeners.push({ ref, next, error }); return () => {}; },
+    serverTimestamp: () => 'SERVER_TIME',
+    writeBatch: () => { const sets = []; return { set: (ref, data, opts) => sets.push([ref.path, data, opts]), commit: async () => { calls.push(['batch', sets]); } }; },
   };
   return { sdk, calls, listeners };
 }
@@ -27,6 +29,19 @@ test('update merges, so one availability tap never wipes another', async () => {
   const { sdk, calls } = fakeSdk();
   await createFirebaseDb(sdk, {}).doc('fixtures/f1').update({ availability: { p2: 'in' } });
   assert.deepEqual(calls, [['setDoc', 'fixtures/f1', { availability: { p2: 'in' } }, { merge: true }]]);
+});
+
+test('a batch saves several documents together, with the server’s clock', async () => {
+  const { sdk, calls } = fakeSdk();
+  const db = createFirebaseDb(sdk, {});
+  await db.batch([{ path: 'a/1', data: { at: db.now() } }, { path: 'b/2', data: { x: 1 }, merge: true }]);
+  assert.deepEqual(calls, [['batch', [['a/1', { at: 'SERVER_TIME' }, {}], ['b/2', { x: 1 }, { merge: true }]]]]);
+});
+
+test('a refused batch is reported like a refused write', async () => {
+  const { sdk } = fakeSdk();
+  sdk.writeBatch = () => ({ set() {}, commit: async () => { throw Object.assign(new Error('no'), { code: 'permission-denied' }); } });
+  await assert.rejects(createFirebaseDb(sdk, {}).batch([]), (e) => e.code === 'invalid_argument');
 });
 
 test('collection().doc(id) and delete address the right document', async () => {

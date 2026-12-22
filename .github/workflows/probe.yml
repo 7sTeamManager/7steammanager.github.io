@@ -1,30 +1,19 @@
-name: Probe league pages (temporary)
+name: Rules check (temporary)
 on:
   push:
     branches: [autopilot]
 permissions:
   contents: read
 jobs:
-  probe:
+  rules:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Compare the two sign-in addresses
-        run: |
-          cat > /tmp/p.mjs <<'JS'
-          import { FIREBASE_CONFIG as c } from '/home/runner/work/7steammanager.github.io/7steammanager.github.io/site/firebase-config.js';
-          for (const back of ['https://fir-team-manager.firebaseapp.com/__/auth/handler', 'https://7steammanager.github.io/__/auth/handler', 'https://7steammanager.github.io/__/auth/handler/', 'https://7steammanager.github.io', 'https://7steammanager.github.io/', 'http://7steammanager.github.io/__/auth/handler', 'https://7steammanager.github.io/_/auth/handler', 'https://7steammanager.github.io/auth/handler', 'https://example.org/__/auth/handler']) {
-            const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${c.apiKey}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ providerId: 'google.com', continueUri: back }) });
-            const j = await r.json();
-            if (!j.authUri) { console.log('CHK', back, 'no authUri', r.status, JSON.stringify(j).slice(0, 200)); continue; }
-            const u = new URL(j.authUri);
-            const g = await fetch(j.authUri);
-            const final = new URL(g.url);
-            const err = final.searchParams.get('authError');
-            const why = err ? Buffer.from(err, 'base64url').toString('latin1').replace(/[^\x20-\x7e]+/g, ' ').slice(0, 160) : '';
-            console.log('CHK', back, '->', g.status, final.host + final.pathname, why ? '| ' + why : '', '| redirect_uri sent:', u.searchParams.get('redirect_uri'));
-          }
-          JS
-          node /tmp/p.mjs
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm install --no-save --no-audit --no-fund --ignore-scripts firebase-tools firebase @firebase/rules-unit-testing
+      - run: |
+          echo '{"firestore":{"rules":"firestore.rules"},"emulators":{"firestore":{"port":8080},"ui":{"enabled":false}}}' > firebase.json
+          npx firebase emulators:exec --only firestore --project demo-7s "node --test tests/rules/rules.mjs"
