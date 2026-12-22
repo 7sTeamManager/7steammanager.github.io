@@ -1,0 +1,21 @@
+name: Probe league pages (temporary)
+on:
+  push:
+    branches: [autopilot]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the public league pages once
+        run: |
+          UA="7s-team-manager (+https://7steammanager.github.io)"
+          B=https://football5s.spawtz.com
+          curl -sSL -A "$UA" -w 'list %{http_code} %{size_download} %{url_effective}\n' -o list.html "$B/ActionController/LeagueList"
+          curl -sSL -A "$UA" -w 'fix105 %{http_code} %{size_download}\n' -o fix105.html "$B/Leagues/Fixtures.aspx?SportId=0&VenueId=0&LeagueId=66&SeasonId=13&DivisionId=105"
+          sleep 2
+          curl -sSL -A "$UA" -w 'std105 %{http_code} %{size_download}\n' -o std105.html "$B/Leagues/Standings?SportId=0&VenueId=0&LeagueId=66&SeasonId=13&DivisionId=105"
+          tar cz list.html fix105.html std105.html | base64 -w 200 > pages.b64
+          wc -c pages.b64
+          echo "=====BEGIN"; cat pages.b64; echo "=====END"
