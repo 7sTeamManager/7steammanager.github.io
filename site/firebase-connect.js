@@ -8,21 +8,25 @@ export async function connectFirebase() {
     import(`${FIREBASE_SDK}/firebase-firestore.js`),
     import(`${FIREBASE_SDK}/firebase-auth.js`),
   ]);
-  const app = appSdk.initializeApp({ ...FIREBASE_CONFIG, authDomain: authDomainFor(location.hostname) });
+  const authDomain = authDomainFor(location.hostname);
+  const app = appSdk.initializeApp({ ...FIREBASE_CONFIG, authDomain });
+  // A full-page sign-in only works through the site's own address: Safari and iPhones
+  // block the storage it needs on any other, and leave people on an error page.
+  const fullPage = authDomain === location.hostname && Boolean(authSdk.signInWithRedirect);
   const auth = authSdk.getAuth(app);
   return {
     db: createFirebaseDb(fsSdk, fsSdk.getFirestore(app)),
     onUser: (cb) => authSdk.onAuthStateChanged(auth, cb),
-    // Installed app: sign in on the same screen. Otherwise a pop-up first, and a
-    // full-page sign-in if the browser won't open one.
+    // Installed app: sign in on the same screen if we can. Otherwise a pop-up first, and
+    // a full-page sign-in if the browser won't open one.
     signIn: async () => {
       const provider = new authSdk.GoogleAuthProvider();
       const installed = globalThis.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
-      if (installed && authSdk.signInWithRedirect) return authSdk.signInWithRedirect(auth, provider);
+      if (installed && fullPage) return authSdk.signInWithRedirect(auth, provider);
       try {
         return await authSdk.signInWithPopup(auth, provider);
       } catch (err) {
-        if (/popup-blocked|operation-not-supported-in-this-environment/.test(err?.code ?? '') && authSdk.signInWithRedirect) {
+        if (/popup-blocked|operation-not-supported-in-this-environment/.test(err?.code ?? '') && fullPage) {
           return authSdk.signInWithRedirect(auth, provider);
         }
         throw err;

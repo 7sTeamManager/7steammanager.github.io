@@ -3,36 +3,87 @@ name: Test and deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  schedule: # UTC
+    - cron: '23 6 * * *'        # every morning: league data, sign-in, then the daily check
+    - cron: '23 16 * * *'       # every afternoon: any fixture changes
+    - cron: '8,38 16-23 * * 0'  # Sunday match nights: scores as the league posts them
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
+env:
+  SITE: https://7steammanager.github.io
 
 jobs:
+  # Reads the league's public pages and asks Google which sign-in address works.
+  robot:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.league.outputs.changed == 'true' || steps.signin.outputs.changed == 'true' }}
+      problems: ${{ steps.league.outputs.problems }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - id: league
+        name: League matches, scores, table and calendars
+        run: node robot/league.mjs --out data --live "$SITE" ${{ github.event.schedule == '8,38 16-23 * * 0' && '--quick' || '' }}
+      - id: signin
+        name: Which sign-in address does Google accept?
+        run: node robot/check.mjs --sign-in data/sign-in.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robot-data
+          path: data
+
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm test
+      - name: Click through the whole app in Chrome
+        run: |
+          npm install --no-audit --no-fund --ignore-scripts
+          CHROME_PATH=/usr/bin/google-chrome npm run test:browser
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Check the database rules against Firebase's emulator
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts firebase-tools firebase @firebase/rules-unit-testing
+          npm run test:rules
 
+  # Publishes every push that passes, and scheduled runs only when the robot found something new.
   deploy:
-    needs: test
+    needs: [robot, test]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.robot.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.robot.outputs.changed == 'true')) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: robot-data
+          path: site
       - name: Self-host the Firebase sign-in helper (same-domain sign-in for Safari and iPhone)
         run: |
           mkdir -p site/__/auth site/__/firebase
@@ -52,10 +103,38 @@ jobs:
           get /__/firebase/init.json  site/__/firebase/init.json    optional
           # Firebase only serves init.json for projects on Firebase Hosting, so build it from the app's own settings.
           [ -f site/__/firebase/init.json ] || node -e "import('./site/firebase-config.js').then(m => process.stdout.write(JSON.stringify(m.FIREBASE_CONFIG)))" > site/__/firebase/init.json
-          cat site/__/firebase/init.json; echo
-          ls -la site/__/auth site/__/firebase
+          ls site site/cal site/__/auth
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # After every publish and every morning: is the live site really working?
+  check:
+    needs: [robot, deploy]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.deploy.result == 'success' || github.event.schedule == '23 6 * * *') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Give a new publish a moment to reach everyone
+        if: needs.deploy.result == 'success'
+        run: sleep 45
+      - name: Check the live site, and open or close an issue
+        run: node robot/check.mjs --issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SITE_OWNER: agzzgaara
+          LEAGUE_PROBLEMS: ${{ needs.robot.outputs.problems }}
+      - name: Keep the timer on (GitHub pauses it after 60 quiet days)
+        if: always()
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -4,7 +4,7 @@
 export function createFakeDb() {
   const docs = new Map();
   const listeners = new Set();
-  const ctl = { failNext: null, failListen: null, writes: [] };
+  const ctl = { failNext: null, failListen: null, refuse: null, writes: [], batches: [] };
   const meta = { fromCache: false, hasPendingWrites: false };
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const depth = (p) => p.split('/').length;
@@ -31,9 +31,11 @@ export function createFakeDb() {
   const guard = (op, path) => {
     ctl.writes.push([op, path]);
     if (ctl.failNext) { const e = ctl.failNext; ctl.failNext = null; throw e; }
+    if (ctl.refuse?.test(path)) throw { code: 'invalid_argument', message: 'rules refuse this' };
   };
   const listen = (kind, path, cb, error) => {
     if (ctl.failListen) { const e = ctl.failListen; queueMicrotask(() => error?.(e)); return () => {}; }
+    if (ctl.refuse?.test(path)) { queueMicrotask(() => error?.({ code: 'invalid_argument', message: 'rules refuse this' })); return () => {}; }
     const l = { kind, path, cb };
     listeners.add(l);
     queueMicrotask(() => cb(kind === 'doc' ? snapDoc(path) : snapCol(path)));
@@ -59,6 +61,14 @@ export function createFakeDb() {
     onSnapshot(cb, error) { return listen('doc', path, cb, error); },
   });
   const db = {
+    // All or nothing, like a Firestore batch. now() stands in for the server's clock.
+    async batch(writes) {
+      for (const w of writes) guard('batch', w.path);
+      ctl.batches.push(clone(writes));
+      for (const w of writes) docs.set(w.path, w.merge && docs.has(w.path) ? merge(docs.get(w.path), clone(w.data)) : clone(w.data));
+      notify();
+    },
+    now: () => 'server-time',
     doc: docRef,
     collection: (path) => ({ path, doc: (id) => docRef(`${path}/${id}`), onSnapshot: (cb, error) => listen('col', path, cb, error) }),
   };

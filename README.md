@@ -4,13 +4,24 @@
 
 **Live: https://7steammanager.github.io/** (sign in with Google to create a team)
 
-Free team pages for grassroots football: 5, 7 and 11-a-side. A manager creates their team's page, keeps the squad, availability, lineup, results and stats there, and shares one link with the players.
+Free team pages for grassroots football, 5, 7 and 11-a-side, that run themselves. Teams in the Trent Park Sunday 7s get their fixtures, scores and league table filled in automatically. Players tap in or out from one link, the lineup picks itself, and the site checks itself every day.
 
 ![Match view on desktop](docs/screenshots/match-desktop-dark.png)
 
 | Match (phone) | Results (phone) |
 |---|---|
 | ![Match view on a phone](docs/screenshots/match-phone.png) | ![Results view on a phone](docs/screenshots/results-phone.png) |
+
+## What runs by itself
+
+- **League matches:** pick your league team once. A robot reads the league's public pages twice a day, and every half hour on match nights while a score is missing, so fixtures, kick-off changes, scores and the table appear without typing. New seasons follow on by themselves.
+- **Weekly matches** for teams outside the league: "we play every Sunday at 10:00" makes the next four weeks' matches.
+- **Players' link:** players pick their name once, then tap In, Maybe or Out. They can tick "in every week unless I say otherwise" and add themselves to the squad. A secret key in the link allows that and nothing else; managers can replace it.
+- **Lineup:** follows the replies. Managers' phones save the best one; everyone else sees it put right if someone drops out.
+- **What needs you:** managers see the one or two things only a person can do, or "Nothing needs you".
+- **Group message:** the right text for the moment (who hasn't replied, the starting side, the result), opened in WhatsApp.
+- **Calendar:** each league team has a calendar players can follow.
+- **The site itself:** checked after every publish and every morning (page up, Google accepts the sign-in, private data private, league data coming in). A problem opens a GitHub issue; it closes when fixed.
 
 ## Features
 
@@ -34,8 +45,12 @@ Plain HTML, CSS and JavaScript modules. No framework, no build step.
 | File | Job |
 |---|---|
 | `site/logic.js` | Pure functions: validation, lineup, availability, team split, record, player stats. No DOM, no storage. |
-| `site/store.js` | Storage: one interface over Firebase, the claude.ai artifact database or localStorage; team paths, private manager list and ratings, one write at a time per document, repair of malformed records. |
+| `site/auto.js` | Pure functions for the autopilot: league data or a weekly slot into matches, joining them with what the team saved, lineup repair, what needs a manager, group messages. |
+| `site/store.js` | Storage: one interface over Firebase, the claude.ai artifact database or localStorage; team paths, private manager list and ratings, the players' link, one write at a time per document, repair of malformed records. |
 | `site/app.js` | Rendering and events for the four views (`#match`, `#squad`, `#results`, `#teams`), team settings, managers and share link. |
+| `site/panels.js`, `site/player.js` | The autopilot's cards: league picker, what needs you, sharing, messages, table; and the player's own card. |
+| `robot/league.mjs`, `robot/spawtz.mjs` | Reads the league's public pages and writes `league.json` and a calendar per team. Keeps the last good data if a page can't be read. |
+| `robot/check.mjs` | The daily check, and the switch that picks the sign-in address Google accepts. |
 | `site/home.js`, `site/teams.js` | The home page: sign in, My teams, create a team. |
 | `site/firebase-db.js` | Adapts the Firestore SDK to the store's small database interface (tested in Node with the SDK passed in). |
 | `site/firebase-connect.js`, `site/firebase-config.js` | Loads Firebase from gstatic and wires Google sign-in. The config is public by design; the rules decide access. |
@@ -52,17 +67,25 @@ ES modules don't load from `file://`, so open the page through a local server, n
 
 ## Deployment
 
-Every push to `main` runs the unit tests in GitHub Actions. If they pass, the `site/` folder is published to GitHub Pages ([`.github/workflows/pages.yml`](.github/workflows/pages.yml)). A failing test blocks the deploy.
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) does it all:
+
+- **Every push to `main`** runs the unit tests, the browser check and the database rules tests, then publishes `site/` with fresh league data. A failing test blocks the publish.
+- **On a timer** the robot reads the league again, and publishes only if something changed.
+- **After each publish and every morning** the live site is checked.
+
+`firestore.rules` is the one thing published by hand: paste it into Firebase → Firestore → Rules when it changes.
 
 ## Tests
 
 ```bash
-npm test                                  # 82 unit tests (Node 22+, no install needed)
+npm test                                  # 163 unit tests (Node 22+, no install needed)
 npm install && npx playwright install chromium
-npm run test:browser                      # 70 checks in headless Chromium
+npm run test:browser                      # 117 checks in headless Chromium
+npm install --no-save firebase-tools firebase @firebase/rules-unit-testing
+npm run test:rules                        # 10 tests of firestore.rules in Firebase's emulator (needs Java 25)
 ```
 
-The browser check clicks through the whole app in local mode, against an in-memory stand-in for the claude.ai database (`tests/fake-db.js`), and on team pages against a pretend Firebase shared by several browsers that enforces the same rules as `firestore.rules` (owner, co-manager, visitor, signed-in stranger, missing team). It checks for console errors and horizontal scrolling, and saves screenshots at phone and desktop sizes in light and dark to `test-results/screenshots/`.
+The robot's tests use trimmed copies of the league's real pages (`tests/league/`). The browser check clicks through the whole app in local mode, against an in-memory stand-in for the claude.ai database (`tests/fake-db.js`), and on team pages against a pretend Firebase shared by several browsers (owner, co-manager, player with the link, visitor, signed-in stranger, missing team). It checks for console errors and horizontal scrolling, and saves screenshots at phone and desktop sizes in light and dark to `test-results/screenshots/`. The rules themselves are tested against Firebase's own emulator, including attempts to ride on someone else's save.
 
 ## How it was made
 

@@ -68,8 +68,15 @@ main{padding-bottom:56px}
 main section{padding-top:20px}
 .home nav,.home #edit-team,.home #share-btn,.home #view-match,.home #view-squad,.home #view-results,.home #view-teams,.home #note,.home #sample-note{display:none!important}
 .missing nav,.missing #edit-team,.missing #share-btn,.missing #view-match,.missing #view-squad,.missing #view-results,.missing #view-teams,.missing #note{display:none!important}
-#share-out{margin:10px auto 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}#share-out input{flex:1 1 260px}
-.ro #player-form,.ro #fixture-form,.ro #edit-team,.ro #fixture-card .row,.ro td .row,.ro .enter-result,.ro .edit-result,.ro #result-panel,.ro .tap-hint,.ro .coach-only{display:none!important}
+#share-out{margin-top:14px;display:grid;gap:18px}
+.linkrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.linkrow input{flex:1 1 220px;width:auto}
+.card{padding:16px;border-radius:14px;background:var(--panel)}
+.card.key{background:var(--bg);border:1.5px solid var(--accent)}
+.card h3{margin:0}.card p{margin:4px 0 0}
+a.go{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);text-decoration:none;font-weight:600}
+a.go.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.quiet{border-color:transparent;background:none;color:var(--muted);text-decoration:underline;text-underline-offset:3px;padding:0 4px;font-weight:500}
+.ro #player-form,.ro #fixture-form,.ro #edit-team,.ro #fixture-card .row,.ro td .row,.ro .enter-result,.ro .edit-result,.ro #result-panel,.ro #msg-out,.ro .tap-hint,.ro .coach-only{display:none!important}
 </style>
 <header class="band">
   <div class="wrap">
@@ -96,6 +103,7 @@ main section{padding-top:20px}
       <select id="team-bench" aria-label="Bench size"><option value="0">No bench</option><option value="1">Bench: 1</option><option value="2">Bench: 2</option><option value="3">Bench: 3</option><option value="4">Bench: 4</option><option value="5">Bench: 5</option><option value="6">Bench: 6</option><option value="7">Bench: 7</option><option value="8">Bench: 8</option><option value="9">Bench: 9</option><option value="10">Bench: 10</option><option value="11">Bench: 11</option><option value="12">Bench: 12</option></select>
       <label class="badge-pick">Badge picture<input id="team-badge-file" type="file" accept="image/*"></label>
       <button id="team-badge-remove" type="button">Remove badge</button>
+      <p id="team-source" style="flex-basis:100%;margin:0;font-weight:500"><span id="team-source-text"></span> <button id="edit-source" type="button">Change</button></p>
       <button id="team-save" class="primary" type="submit">Save</button>
       <button id="team-cancel" type="button">Cancel</button>
       <p id="team-msg" role="alert" style="flex-basis:100%;margin:0;font-weight:600;color:#ffd9c2"></p>
@@ -108,7 +116,21 @@ main section{padding-top:20px}
 
 <div class="wrap">
   <p id="note" role="status">Loading your squad…</p>
-  <p id="share-out" hidden><span id="share-msg"></span><input id="share-link" readonly aria-label="Team link"></p>
+  <div id="share-out" class="card" hidden>
+    <div id="share-players" hidden>
+      <h3>Players' link</h3>
+      <p class="muted">They tap in or out themselves, and add themselves if they're new. Post it in your group once and pin it.</p>
+      <div class="linkrow"><input id="players-link" readonly aria-label="Players' link"><button id="copy-players" class="primary" type="button">Copy</button></div>
+      <button id="new-players-link" class="quiet" type="button">Make a new link and stop the old one</button>
+    </div>
+    <p id="players-soon" class="muted" hidden>A link where players tap in or out themselves is on its way.</p>
+    <div>
+      <h3>View-only link</h3>
+      <p class="muted">For anyone who just wants to look.</p>
+      <div class="linkrow"><input id="share-link" readonly aria-label="Team link"><button id="copy-share" type="button">Copy</button></div>
+    </div>
+    <p id="share-msg" role="status" style="font-weight:600"></p>
+  </div>
   <p id="sample-note" hidden>These are sample players and matches to show how it works. Edit or remove them on the Squad tab and add your own.</p>
 </div>
 
@@ -128,7 +150,7 @@ main section{padding-top:20px}
 </style>
 <section id="view-home" aria-label="Home" hidden>
   <h2>Your team's page</h2>
-  <p class="lead">Squad, who's available, a lineup on the pitch, results and top scorers. For 5, 7 and 11-a-side. Share one link with your players.</p>
+  <p class="lead">It runs itself: players tap in or out, the lineup picks itself, and results and scorers add up. For 5, 7 and 11-a-side. Play in the Trent Park Sunday 7s? Your fixtures, scores and table fill themselves in.</p>
   <div id="home-out">
     <button id="home-signin" class="primary" type="button">Sign in with Google to start</button>
     <p class="muted">Players don't need an account. They just open your team's link.</p>
@@ -185,7 +207,37 @@ button.avail[data-state=in]{border-color:var(--in);background:color-mix(in srgb,
 button.avail[data-state=maybe]{border-color:var(--maybe);border-style:dashed}button.avail[data-state=maybe] b{color:var(--maybe)}
 button.avail[data-state=out] span{text-decoration:line-through;color:var(--muted)}button.avail[data-state=out] b{color:var(--muted)}
 </style>
+<style>
+#view-match>.card{margin-bottom:20px}
+.need{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}
+.need+.need{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.need span{flex:1 1 200px;font-weight:600}
+#me-card h2{font-size:clamp(28px,7vw,38px)}
+#me-card .when{font-weight:600}
+.reply{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.reply button{min-height:56px;font-size:18px}
+.reply.small{margin:0;width:210px;gap:6px}.reply.small button{min-height:44px;font-size:14px;padding:0 4px}
+.reply button[aria-pressed=true][data-reply=in]{background:var(--in);border-color:var(--in);color:light-dark(#fff,#06140c)}
+.reply button[aria-pressed=true][data-reply=maybe]{background:var(--maybe);border-color:var(--maybe);color:light-dark(#fff,#1d1400)}
+.reply button[aria-pressed=true][data-reply=out]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.later{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.later>span{flex:1 1 130px}.later b{display:block}
+.laters{margin-top:16px}
+.tick{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:16px;color:var(--ink);font-weight:500;cursor:pointer}
+.tick input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--accent)}
+.who{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:8px;margin-top:12px}
+.setup-form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end;margin-top:12px}
+.setup-form .wide{grid-column:1/-1}.setup-form .err{min-height:0}
+details.more{margin-top:14px}details.more summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;color:var(--muted)}
+details.more summary::before{content:'+';width:1.2em;font-weight:700}details.more[open] summary::before{content:'–'}
+#msg-out{margin-top:14px}#msg-text{width:100%;min-height:150px;font:inherit;font-size:15px;line-height:1.45;color:inherit;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;resize:vertical}
+#coming{margin-top:22px}#coming .later{padding:8px 0}
+button.avail small.auto{color:var(--in)}
+</style>
 <section id="view-match" aria-label="Next match">
+  <div id="me-card" class="card key" hidden></div>
+  <div id="needs" class="card" hidden></div>
+  <div id="setup-card" class="card key" hidden></div>
   <div class="match">
     <div class="pitch-box">
       <svg id="pitch" viewBox="0 0 300 400" role="img" aria-label="Suggested starting seven"></svg>
@@ -203,6 +255,12 @@ button.avail[data-state=out] span{text-decoration:line-through;color:var(--muted
         <p class="err full" id="fx-error"></p>
         <div class="row full" style="margin:0"><button id="fx-save" class="primary" type="submit">Save match</button><button id="fx-cancel" type="button">Cancel</button></div>
       </form>
+      <div id="msg-out" class="card" hidden>
+        <h3>Message for the group</h3>
+        <textarea id="msg-text" aria-label="Message for the group"></textarea>
+        <div class="linkrow"><a id="msg-wa" class="go primary" target="_blank" rel="noopener">Open WhatsApp</a><button id="msg-copy" type="button">Copy</button><button id="msg-close" type="button">Close</button></div>
+        <p id="msg-note" class="muted" role="status"></p>
+      </div>
       <div class="count" id="avail-box">
         <h3>Who's playing?</h3>
         <p class="muted tap-hint" style="margin:2px 0 0">Tap a name to switch between in, maybe and out.</p>
@@ -210,6 +268,7 @@ button.avail[data-state=out] span{text-decoration:line-through;color:var(--muted
         <p id="headcount" role="status"></p>
         <div id="avail-list"></div>
       </div>
+      <details id="coming" class="more" hidden><summary id="coming-title"></summary><div id="coming-list"></div></details>
     </div>
   </div>
 </section>
@@ -238,6 +297,7 @@ button.danger{border-color:var(--loss);color:var(--loss)}
     <label class="name">Name<input id="pl-name" maxlength="40" autocomplete="off" placeholder="Player name"></label>
     <label>Position<select id="pl-pos"><option value="GK">Goalkeeper</option><option value="DEF">Defender</option><option value="MID" selected>Midfielder</option><option value="FWD">Forward</option></select></label>
     <label>Ability<select id="pl-rating"><option value="1">1 · learning</option><option value="2">2</option><option value="3" selected>3 · solid</option><option value="4">4</option><option value="5">5 · top player</option></select></label>
+    <label class="tick" style="grid-column:1/-1;margin:0"><input type="checkbox" id="pl-regular">In every week unless they say otherwise</label>
     <p class="err" id="pl-error"></p>
     <div class="row"><button id="pl-save" class="primary" type="submit">Add player</button><button id="pl-cancel" type="button" hidden>Cancel</button></div>
   </form>
@@ -275,17 +335,26 @@ button.danger{border-color:var(--loss);color:var(--loss)}
 .bar small{display:block;color:var(--muted);font-size:13px}
 .res{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .res .score{font-family:var(--head);font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
-.res .meta{grid-column:2/-1;font-size:14px;color:var(--muted)}
+.res .meta{grid-column:2/-1;font-size:14px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.res .meta span{flex:1 1 140px}@media(max-width:600px){body:not(.ro) .res .meta span{flex-basis:100%}}.res .meta button{min-height:38px;padding:0 12px;font-size:14px}
 .wait{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1.5px dashed var(--accent);border-radius:12px;margin-top:10px}
 #result-form{padding:16px;border:1.5px solid var(--accent);border-radius:14px;margin-top:14px}
 .score-in{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
 .score-in label{width:110px}
 .score-in input{font-family:var(--head);font-size:28px;text-align:center}
+#league-box{margin-top:26px}
+#league-table{font-size:15px}#league-table th,#league-table td{padding:9px 6px}
+#league-table th:not(:nth-child(2)),#league-table td:not(:nth-child(2)){text-align:right;font-variant-numeric:tabular-nums}
+#league-table td:nth-child(2){font-weight:600;overflow-wrap:anywhere}
+#league-table td:last-child{font-weight:700}
+#league-table tr.us td{background:color-mix(in srgb,var(--accent) 16%,var(--bg))}
+@media(max-width:600px){#league-table{font-size:14px}#league-table th,#league-table td{padding:9px 4px}}
 #rs-players{margin-top:14px}
 #rs-players td input{width:76px;text-align:center}
 </style>
 <section id="view-results" aria-label="Results" hidden>
-  <h2>Season so far</h2>
+  <h2 id="season-title">Season so far</h2>
+  <button id="season-switch" class="quiet" type="button" hidden></button>
   <div class="figs">
     <div class="fig"><b id="record-played">0</b><span>Played</span></div>
     <div class="fig"><b id="record-wdl">0-0-0</b><span>Won, drawn, lost</span></div>
@@ -296,6 +365,12 @@ button.danger{border-color:var(--loss);color:var(--loss)}
   <div id="form" aria-label="Last five results"></div>
   <div id="awaiting"></div>
   <div id="result-panel"></div>
+  <div id="league-box" hidden>
+    <h3>League table</h3>
+    <p class="muted" id="league-name" style="margin:4px 0 8px"></p>
+    <table id="league-table"><thead><tr><th></th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th></tr></thead><tbody></tbody></table>
+    <p class="muted" style="font-size:14px;margin:8px 0 0">Scores and table come from <a id="league-source" target="_blank" rel="noopener" style="color:inherit">the league's website</a>, checked twice a day and on match nights.</p>
+  </div>
   <div class="cols">
     <div><h3>Top scorers</h3><div id="scorers"></div></div>
     <div><h3>Results</h3><div id="results-list"></div></div>

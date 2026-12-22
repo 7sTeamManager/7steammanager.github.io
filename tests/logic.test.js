@@ -378,3 +378,36 @@ test('teamInitials makes a short crest from the name', () => {
   assert.equal(teamInitials('  north  london  united '), 'NL');
   assert.equal(teamInitials(''), '');
 });
+
+// ---------- autopilot fields on saved records ----------
+
+test('a player can be "in every week" from a date; anything else is ignored', () => {
+  assert.equal(normalisePlayer({ id: 'a', name: 'A', regular: '2026-12-22' }).regular, '2026-12-22');
+  assert.equal('regular' in normalisePlayer({ id: 'a', name: 'A', regular: true }), false);
+  assert.equal('regular' in normalisePlayer({ id: 'a', name: 'A', regular: '' }), false);
+});
+
+test('a match can be marked off or closed', () => {
+  const f = normaliseFixture({ id: 'wk-2026-12-27', off: true, closed: true });
+  assert.deepEqual([f.off, f.closed], [true, true]);
+  assert.deepEqual(['off' in normaliseFixture({ id: 'x' }), 'closed' in normaliseFixture({ id: 'x' })], [false, false]);
+});
+
+test('a team can be linked to its league team, or have a weekly slot', () => {
+  const t = normaliseTeam({ name: 'X', league: { team: 512, name: 'GREAT AGE FC', junk: 1 }, weekly: { day: '0', time: '10:00', venue: ' Trent Park ' } });
+  assert.deepEqual(t.league, { team: '512', name: 'GREAT AGE FC' });
+  assert.deepEqual(t.weekly, { day: 0, time: '10:00', venue: 'Trent Park' });
+  const none = normaliseTeam({ name: 'X', league: { team: 'abc!' }, weekly: { day: 9, time: 'noon' } });
+  assert.deepEqual(['league' in none, 'weekly' in none], [false, false]);
+  assert.deepEqual(normaliseTeam({ weekly: { day: 3 } }).weekly, { day: 3, time: '', venue: '' });
+});
+
+test('"not in this league" is remembered', () => {
+  assert.equal(normaliseTeam({ noLeague: true }).noLeague, true);
+  assert.equal('noLeague' in normaliseTeam({}), false);
+});
+
+test('a match marked off is never the next match', () => {
+  const list = [{ id: 'a', date: '2026-12-27', off: true }, { id: 'b', date: '2027-01-03' }];
+  assert.equal(nextFixture(list, '2026-12-22').id, 'b');
+});

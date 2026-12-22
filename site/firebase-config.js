@@ -1,3 +1,5 @@
+import { OWN_SIGN_IN } from './sign-in.js';
+
 // Firebase web settings for the GitHub Pages site. These are public by design
 // (every Firebase website ships them); the database rules in firestore.rules
 // decide who may read and write.
@@ -16,11 +18,8 @@ export const FIREBASE_HOSTS = ['7s-team-manager.github.io', '7steammanager.githu
 
 export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/13.5.1';
 
-// Sites that host Firebase's sign-in helper files themselves (copied in at deploy
-// by .github/workflows/pages.yml). Signing in through the site's own domain
-// avoids the cross-site storage that Safari and iPhones block.
-// Each site here must have https://<site>/__/auth/handler as an authorised redirect URI on the
-// Web client in Google Cloud, or Google refuses the sign-in.
-// Checked 22 Dec 2026: Google still answers redirect_uri_mismatch for 7steammanager.github.io.
-export const SELF_HOSTED_AUTH = [];
-export const authDomainFor = (hostname, selfHosted = SELF_HOSTED_AUTH) => (selfHosted.includes(hostname) ? hostname : FIREBASE_CONFIG.authDomain);
+// Signing in through the site's own address avoids the cross-site storage that Safari and
+// iPhones block. It needs Firebase's helper files (copied in by .github/workflows/pages.yml)
+// and Google's agreement, which sign-in.js records.
+export const LIVE_HOST = '7steammanager.github.io';
+export const authDomainFor = (hostname, own = OWN_SIGN_IN) => (own && hostname === LIVE_HOST ? hostname : FIREBASE_CONFIG.authDomain);

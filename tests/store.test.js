@@ -253,3 +253,207 @@ test('saveTeam can add and remove a badge', async () => {
   assert.equal('badge' in fake.docs.get(T), false);
   assert.equal(fake.docs.get(T).ownerUid, 'u1');
 });
+
+// ---------- Autopilot ----------
+const LEAGUE = { divisions: [{
+  id: 'd1', league: 'Sunday 7s', season: 'Season 7', division: 'One', format: 7, live: true, url: '', teams: { 1: 'GREAT AGE FC', 2: 'BOVAHOLICS', 3: 'VOID FC' }, table: [],
+  matches: [
+    { id: '11', date: '2026-12-20', time: '19:00', pitch: 'Pitch 9', h: '1', a: '3', hg: 7, ag: 6 },
+    { id: '12', date: '2027-01-03', time: '18:00', pitch: 'Pitch 9', h: '1', a: '2' },
+  ],
+}] };
+const NEXT = `${T}/fixtures/lg-2027-01-03-12`;
+const LAST = `${T}/fixtures/lg-2026-12-20-11`;
+async function leagueStore({ user = { uid: 'u1', email: 'owner@x.com' }, ...more } = {}, prepare = () => {}) {
+  const fake = createFakeDb(); seedTeam(fake);
+  fake.docs.set(T, { name: 'Great Age', format: 7, ownerUid: 'u1', league: { team: '1', name: 'GREAT AGE FC' } });
+  prepare(fake);
+  const opts = teamOpts(fake);
+  const s = createStore(() => {}, { ...opts, privatePaths: { ...opts.privatePaths, link: `${T}/private/link` }, knockPath: `${T}/private/knock`, today: () => '2026-12-22', ...more });
+  await s.started; await tick();
+  if (user) { s.setUser(user); await tick(); }
+  s.setLeague(LEAGUE);
+  return { fake, s };
+}
+
+test('a linked team sees its league matches and scores without saving anything', async () => {
+  const { fake, s } = await leagueStore({ user: null });
+  assert.deepEqual(s.state.fixtures.map((f) => [f.id, f.opponent, f.result?.gf]), [['lg-2026-12-20-11', 'VOID FC', 7], ['lg-2027-01-03-12', 'BOVAHOLICS', undefined]]);
+  assert.equal([...fake.docs.keys()].some((k) => k.includes('/fixtures/')), false);
+});
+
+test('the first tap on a league match saves the match details with it', async () => {
+  const { fake, s } = await leagueStore();
+  await s.setAvailability('lg-2027-01-03-12', 'p1', 'in'); await tick();
+  assert.deepEqual(fake.docs.get(NEXT), { date: '2027-01-03', time: '18:00', opponent: 'BOVAHOLICS', venue: 'Trent Park, Pitch 9', availability: { p1: 'in' } });
+  assert.deepEqual(s.state.fixtures[1].availability, { p1: 'in' });
+});
+
+test('scorers are saved on the league match, which is then closed; nothing app-only is saved', async () => {
+  const { fake, s } = await leagueStore();
+  const fx = s.state.fixtures[0];
+  await s.saveFixture(fx.id, { ...fx, result: { ...fx.result, scorers: { p1: 7 } } }); await tick();
+  const saved = fake.docs.get(LAST);
+  assert.deepEqual(saved.result.scorers, { p1: 7 });
+  assert.equal(saved.closed, true);
+  assert.deepEqual(['id', 'source', 'assumed', 'leagueScore', 'score'].filter((k) => k in saved), []);
+});
+
+test('"in every week" players show as in; editing the match does not save that as a reply', async () => {
+  const { fake, s } = await leagueStore({}, (f) => f.docs.set(`${T}/players/p1`, { name: 'Kai', pos: 'FWD', regular: '2026-12-22' }));
+  const fx = s.state.fixtures[1];
+  assert.deepEqual([fx.availability, fx.assumed], [{ p1: 'in' }, ['p1']]);
+  await s.saveFixture(fx.id, fx); await tick();
+  assert.deepEqual(fake.docs.get(NEXT).availability, {});
+});
+
+test('finished league matches are filed with who was in, once', async () => {
+  const { fake, s } = await leagueStore({}, (f) => {
+    f.docs.set(`${T}/players/p1`, { name: 'Kai', pos: 'FWD', regular: '2026-12-01' });
+    f.docs.set(LAST, { availability: { p2: 'out' } });
+  });
+  await s.closeMatches(); await tick();
+  const saved = fake.docs.get(LAST);
+  assert.deepEqual(saved.availability, { p1: 'in', p2: 'out' });
+  assert.deepEqual([saved.closed, saved.opponent, saved.result.gf], [true, 'VOID FC', 7]);
+  const writes = fake.ctl.writes.length;
+  await s.closeMatches(); await tick();
+  assert.equal(fake.ctl.writes.length, writes, 'nothing left to file');
+});
+
+test('visitors never file or change anything', async () => {
+  const { fake, s } = await leagueStore({ user: null }, (f) => f.docs.set(LAST, { availability: { p2: 'in' } }));
+  await s.closeMatches();
+  assert.equal(await s.saveLineup('lg-2027-01-03-12', { slots: [], subs: [], reserves: [] }), false);
+  assert.equal(await s.setOff('lg-2027-01-03-12', true), false);
+  assert.deepEqual(fake.ctl.writes, []);
+});
+
+test('a lineup saves on its own, and only once ratings have arrived', async () => {
+  const { fake, s } = await leagueStore();
+  assert.equal(s.state.ratingsReady, true);
+  const lineup = { slots: [{ pos: 'GK', id: 'p1', offPos: true }], subs: [], reserves: [] };
+  await s.saveLineup('lg-2027-01-03-12', lineup); await tick();
+  assert.deepEqual(fake.docs.get(NEXT).lineup, lineup);
+  const visitor = await leagueStore({ user: null });
+  assert.equal(visitor.s.state.ratingsReady, false);
+});
+
+test('when a player’s reply made the record first, the manager’s next save fills in the match details', async () => {
+  const { fake, s } = await leagueStore({}, (f) => f.docs.set(NEXT, { availability: { p1: 'in' } }));
+  await s.saveLineup('lg-2027-01-03-12', { slots: [], subs: ['p1'], reserves: [] }); await tick();
+  const saved = fake.docs.get(NEXT);
+  assert.deepEqual([saved.date, saved.opponent, saved.availability, saved.lineup.subs], ['2027-01-03', 'BOVAHOLICS', { p1: 'in' }, ['p1']]);
+});
+
+test('a weekly team: matches made for it, one skipped and put back', async () => {
+  const { fake, s } = await leagueStore({}, (f) => f.docs.set(T, { name: 'X', format: 7, ownerUid: 'u1', weekly: { day: 0, time: '10:00', venue: 'TP' } }));
+  assert.equal(s.state.fixtures[0].id, 'wk-2026-12-27');
+  await s.setOff('wk-2026-12-27', true); await tick();
+  assert.equal(s.state.fixtures[0].off, true);
+  assert.equal(fake.docs.get(`${T}/fixtures/wk-2026-12-27`).date, '2026-12-27');
+  await s.setOff('wk-2026-12-27', false); await tick();
+  assert.equal(s.state.fixtures[0].off, undefined);
+});
+
+test('linking to the league, then unlinking, leaves no trace on the team', async () => {
+  const { fake, s } = await leagueStore();
+  await s.saveTeam({ league: null, weekly: { day: 0, time: '10:00' } }); await tick();
+  assert.equal('league' in fake.docs.get(T), false);
+  assert.equal(fake.docs.get(T).weekly.day, 0);
+  assert.equal(s.state.fixtures[0].source, 'weekly');
+});
+
+test('a browser-only team keeps its weekly slot and replies without saving made-up matches', async () => {
+  const storage = memoryStorage();
+  const open = async () => { const s = createStore(() => {}, { getClaude: () => undefined, storage, waitMs: 1, today: () => '2026-12-22' }); await s.started; return s; };
+  const a = await open();
+  await a.saveTeam({ name: 'X', weekly: { day: 0, time: '10:00' } });
+  const pid = await a.savePlayer(null, { name: 'Kai', pos: 'FWD', rating: 5 });
+  assert.equal(a.state.fixtures.length, 4);
+  await a.setAvailability('wk-2026-12-27', pid, 'in');
+  assert.equal(JSON.parse(storage.getItem('sevens-team-v1')).fixtures.length, 1);
+  const b = await open();
+  assert.deepEqual([b.state.fixtures.length, b.state.fixtures[0].availability[pid]], [4, 'in']);
+});
+
+// ---------- the players' link ----------
+const KEY = 'k'.repeat(24);
+
+test('a manager makes the players’ link once, sees it again later, and can replace it', async () => {
+  const { fake, s } = await leagueStore();
+  assert.equal(s.state.playersKey, '');
+  const key = await s.makePlayersLink(); await tick();
+  assert.match(key, /^[a-z0-9]{20,64}$/);
+  assert.equal(fake.docs.get(`${T}/private/link`).key, key);
+  assert.equal(s.state.playersKey, key);
+  const second = await s.makePlayersLink();
+  assert.notEqual(second, key);
+});
+
+test('before the database rules allow it, making a link fails quietly and editing carries on', async () => {
+  const { s } = await leagueStore({}, (f) => { f.ctl.refuse = /private\/link$/; });
+  assert.equal(await s.makePlayersLink(), '');
+  assert.equal(s.state.readOnly, false);
+  assert.equal(s.state.linkReady, false);
+});
+
+test('a player with the link replies: the key travels in a private note saved in the same step', async () => {
+  const { fake, s } = await leagueStore({ user: null, playerKey: KEY });
+  assert.equal(s.state.canReply, true);
+  assert.equal(await s.reply('lg-2027-01-03-12', 'p1', 'out'), true);
+  assert.deepEqual(fake.ctl.batches, [[
+    { path: `${T}/private/knock`, data: { key: KEY, at: 'server-time' } },
+    { path: NEXT, data: { availability: { p1: 'out' } }, merge: true },
+  ]]);
+  assert.equal(JSON.stringify([...fake.docs].filter(([k]) => !k.includes('/private/'))).includes(KEY), false, 'the key is never saved where the public can read it');
+  await tick();
+  assert.equal(s.state.fixtures[1].availability.p1, 'out');
+});
+
+test('a reply shows straight away, and is put back if it is refused', async () => {
+  const { fake, s } = await leagueStore({ user: null, playerKey: KEY });
+  const pending = s.reply('lg-2027-01-03-12', 'p1', 'in');
+  assert.equal(s.state.fixtures[1].availability.p1, 'in');
+  await pending;
+  fake.ctl.failNext = { code: 'invalid_argument', message: 'wrong key' };
+  assert.equal(await s.reply('lg-2027-01-03-12', 'p1', 'out'), false);
+  assert.equal(s.state.fixtures[1].availability.p1, 'in');
+  assert.equal(s.state.canReply, false);
+  assert.match(s.state.note, /link.*(replaced|switched off).*manager/i);
+});
+
+test('a player adds themselves, and ticks "in every week"', async () => {
+  const { fake, s } = await leagueStore({ user: null, playerKey: KEY });
+  const id = await s.joinSquad({ name: 'New Lad', pos: 'DEF' }); await tick();
+  const p = fake.docs.get(`${T}/players/${id}`);
+  assert.deepEqual([p.name, p.pos, Object.keys(p).sort().join()], ['New Lad', 'DEF', 'added,name,pos']);
+  await s.setRegular(id, true); await tick();
+  assert.equal(fake.docs.get(`${T}/players/${id}`).regular, '2026-12-22');
+  await s.setRegular(id, false); await tick();
+  assert.equal(fake.docs.get(`${T}/players/${id}`).regular, '');
+  assert.ok(fake.ctl.batches.every((b) => b[0].path.endsWith('/private/knock')));
+});
+
+test('a manager’s own reply is an ordinary save, no key needed', async () => {
+  const { fake, s } = await leagueStore();
+  assert.equal(await s.reply('lg-2027-01-03-12', 'p1', 'in'), true);
+  assert.equal(fake.ctl.batches.length, 0);
+  await s.setRegular('p1', true); await tick();
+  assert.equal(fake.docs.get(`${T}/players/p1`).regular, '2026-12-22');
+  assert.equal(fake.docs.get(`${T}/players/p1`).name, 'Kai');
+});
+
+test('without a key or a manager, a reply saves nothing', async () => {
+  const { fake, s } = await leagueStore({ user: null });
+  assert.equal(s.state.canReply, false);
+  assert.equal(await s.reply('lg-2027-01-03-12', 'p1', 'in'), false);
+  assert.equal(await s.joinSquad({ name: 'X', pos: 'GK' }), null);
+  assert.deepEqual(fake.ctl.writes, []);
+});
+
+test('someone with the players’ link isn’t told the page is view-only', async () => {
+  const { s } = await leagueStore({ user: null, playerKey: KEY });
+  assert.equal(s.state.note, '');
+  assert.equal(s.state.synced, true);
+});
