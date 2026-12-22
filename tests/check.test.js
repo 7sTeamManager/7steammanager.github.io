@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runChecks, issueAction } from '../robot/check.mjs';
+import { runChecks, issueAction, googleAccepts, signInFile } from '../robot/check.mjs';
 
 const SITE = 'https://7steammanager.github.io';
-const CONFIG = { apiKey: 'KEY', projectId: 'proj' };
+const CONFIG = { apiKey: 'KEY', projectId: 'proj', authDomain: 'proj.firebaseapp.com' };
 
 // A pretend internet: url fragment -> [status, body, final url]
 function web(overrides = {}) {
   const pages = {
     [`${SITE}/?`]: [200, '<title>7s team manager</title>'],
     [`${SITE}/app.js`]: [200, 'code'],
+    [`${SITE}/sign-in.js`]: [200, 'export const OWN_SIGN_IN = true;'],
     [`${SITE}/league.json`]: [200, '{"divisions":[{"id":"1"}]}'],
     [`${SITE}/__/auth/handler`]: [200, 'x'], [`${SITE}/__/auth/iframe`]: [200, 'x'],
     [`${SITE}/__/firebase/init.json`]: [200, '{}'],
@@ -41,7 +42,7 @@ test('a healthy site passes every check', async () => {
   assert.equal(JSON.parse(auth[1].body).continueUri, `${SITE}/__/auth/handler`, 'asks Google about the address the app really uses');
 });
 
-test('Google refusing the sign-in address is caught and explained', async () => {
+test('Google refusing the address the app uses is caught and explained', async () => {
   for (const reply of [
     [200, 'Error', 'https://accounts.google.com/signin/oauth/error?authError=ChVyZWRpcmVjdF91cmlfbWlzbWF0Y2g'],
     [400, 'Error 400: redirect_uri_mismatch'],
@@ -50,8 +51,24 @@ test('Google refusing the sign-in address is caught and explained', async () => 
     const bad = failed(await runChecks({ fetch, site: SITE, config: CONFIG }));
     assert.equal(bad.length, 1);
     assert.match(bad[0].name, /Google/);
-    assert.match(bad[0].detail, /__\/auth\/handler/);
+    assert.match(bad[0].detail, /7steammanager\.github\.io\/__\/auth\/handler/);
   }
+});
+
+test('while the site still uses the firebaseapp.com sign-in, that is the address checked', async () => {
+  const { fetch, calls } = web({ [`${SITE}/sign-in.js`]: [200, 'export const OWN_SIGN_IN = false;'] });
+  assert.deepEqual(failed(await runChecks({ fetch, site: SITE, config: CONFIG })), []);
+  const auth = calls.find(([u]) => u.includes('createAuthUri'));
+  assert.equal(JSON.parse(auth[1].body).continueUri, 'https://proj.firebaseapp.com/__/auth/handler');
+});
+
+test('the sign-in switch follows Google’s answer, and stays put when Google can’t be asked', async () => {
+  const refusal = { 'accounts.google.com/o/oauth2/auth': [200, '', 'https://accounts.google.com/signin/oauth/error?authError=x'] };
+  assert.equal(await googleAccepts(web().fetch, CONFIG, SITE), true);
+  assert.equal(await googleAccepts(web(refusal).fetch, CONFIG, SITE), false);
+  await assert.rejects(googleAccepts(web({ 'identitytoolkit.googleapis.com': [500, '{}'] }).fetch, CONFIG, SITE));
+  assert.match(signInFile(true), /export const OWN_SIGN_IN = true;/);
+  assert.match(signInFile(false), /export const OWN_SIGN_IN = false;/);
 });
 
 test('missing sign-in files, a missing page and an outage are each reported once', async () => {

@@ -3,10 +3,26 @@
 // GitHub issue open while something is wrong and closes it once it is fixed.
 //
 //   node robot/check.mjs [--issue]
+//   node robot/check.mjs --sign-in site/sign-in.js    ask Google which sign-in address to publish
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { FIREBASE_CONFIG } from '../site/firebase-config.js';
 
 const TITLE = 'The site needs a look';
+
+// Asks Firebase for the Google sign-in page an address would use, and sees whether Google opens or refuses it.
+export async function googleAccepts(fetch, config, site) {
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${config.apiKey}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ providerId: 'google.com', continueUri: `${site}/__/auth/handler` }),
+  });
+  const { authUri } = await res.json();
+  if (!authUri) throw new Error(`Firebase did not offer a Google sign-in page (HTTP ${res.status})`);
+  const page = await fetch(authUri);
+  return !(/oauth\/error/.test(page.url) || /redirect_uri_mismatch/.test(await page.text()));
+}
+
+export const signInFile = (own) => `// Written by robot/check.mjs at publish time: does Google accept this site's own sign-in address?\nexport const OWN_SIGN_IN = ${own};\n`;
+const readSignIn = async (fetch, site) => /OWN_SIGN_IN = true/.test(await (await fetch(`${site}/sign-in.js?t=${Date.now()}`)).text());
 
 export async function runChecks({ fetch, site, config, leagueProblems = '' }) {
   const results = [];
@@ -36,15 +52,8 @@ export async function runChecks({ fetch, site, config, leagueProblems = '' }) {
     for (const f of ['__/auth/handler', '__/auth/iframe', '__/firebase/init.json']) await need(`${site}/${f}`);
   });
   await check('Google accepts the sign-in address', async () => {
-    const back = `${site}/__/auth/handler`;
-    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:createAuthUri?key=${config.apiKey}`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ providerId: 'google.com', continueUri: back }),
-    });
-    const { authUri } = await res.json();
-    if (!authUri) return `Firebase did not offer a Google sign-in page (HTTP ${res.status})`;
-    const page = await fetch(authUri);
-    const refused = /oauth\/error/.test(page.url) || /redirect_uri_mismatch/.test(await page.text());
-    return refused ? `Google refuses it. Add ${back} under Authorised redirect URIs on the Web client in Google Cloud` : '';
+    const from = await readSignIn(fetch, site) ? site : `https://${config.authDomain}`;
+    return await googleAccepts(fetch, config, from) ? '' : `Google refuses it. Add ${from}/__/auth/handler under Authorised redirect URIs on the Web client in Google Cloud`;
   });
   await check('The database answers', async () => {
     const res = await fetch(`${store}?key=${config.apiKey}`);
@@ -85,9 +94,23 @@ async function updateIssue(problems) {
   console.log(`Issue: ${act.do}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const SITE = 'https://7steammanager.github.io';
+
+// Writes the sign-in switch for this publish. If Google can't be asked, keeps what is live now.
+async function writeSignIn(file) {
+  const live = await readSignIn(fetch, SITE).catch(() => false);
+  let own = live;
+  try { own = await googleAccepts(fetch, FIREBASE_CONFIG, SITE); } catch (e) { console.log(`Kept the sign-in setting: ${e.message}`); }
+  writeFileSync(file, signInFile(own));
+  console.log(own ? 'Google accepts the site’s own sign-in address.' : 'Google does not accept the site’s own sign-in address yet; using firebaseapp.com.');
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `changed=${own !== live}\n`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.includes('--sign-in')) {
+  await writeSignIn(process.argv[process.argv.indexOf('--sign-in') + 1]);
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const results = await runChecks({
-    fetch, site: 'https://7steammanager.github.io', config: FIREBASE_CONFIG, leagueProblems: process.env.LEAGUE_PROBLEMS ?? '',
+    fetch, site: SITE, config: FIREBASE_CONFIG, leagueProblems: process.env.LEAGUE_PROBLEMS ?? '',
   });
   for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? `: ${r.detail}` : ''}`);
   const problems = results.filter((r) => !r.ok);
